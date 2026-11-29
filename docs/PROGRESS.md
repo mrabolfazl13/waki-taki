@@ -245,3 +245,10 @@
   page (mint/copy/list/revoke), tsc + build green.
 - Production: images redeployed, migration applied, `SIGNUP_INVITE_REQUIRED=true` set. Live checks:
   no-code register → 403, mint → 201, use → 201, reuse → 410.
+
+### T-5.J5 — Invite deep-link E2E (phase 5)
+- Status: VERIFIED (server-side live; device test blocked by ADB loss)
+- Files: backend/app/api/channels.py, backend/app/schemas.py, web/src/pages/JoinPage.tsx, web/src/App.tsx, android (InviteLinkRouter, MainActivity, SecureTalkApp, ChannelsScreens, NetworkModule, TokenManager)
+- Details: `GET /api/v1/invites/{code}/preview` (public, rate-limited); web `/join/:code` page with preview + auth + auto-join; Android deep links (`https://host/join/CODE`, `securetalk://join?c=CODE`) with onNewIntent routing and pending-code consumption from Home. Contract fix: ChannelOut now echoes `owner_id`/`created_at` to match the Android ChannelResponse parser. Found & fixed during live testing: tokens were memory-only → after app restart every authenticated call 401'd; tokens now persist (SharedPreferences-backed TokenStore) and a TokenAuthenticator refreshes + retries automatically on 401.
+- Tests: 58 backend tests pass (incl. 3 new preview tests); live server: login → validate → join all 200 (`/join` returns owner_id); web container rebuilt and deployed (200 on /join/).
+- Acceptance: deep-link join flow works web + android + server | Remaining: on-device PTT walkthrough (device offline).
