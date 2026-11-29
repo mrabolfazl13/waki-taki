@@ -40,8 +40,8 @@ async def test_preview_invalid(client: AsyncClient):
 
 @pytest.mark.asyncio
 async def test_preview_rate_limited_per_ip(client: AsyncClient, monkeypatch):
-    from app.core import ratelimit
     from app.api import channels as ch
+    from app.core import ratelimit
 
     _, _, code = await _channel_with_invite(client)
     # tighten the per-IP limit for the test
