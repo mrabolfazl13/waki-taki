@@ -252,3 +252,8 @@
 - Details: `GET /api/v1/invites/{code}/preview` (public, rate-limited); web `/join/:code` page with preview + auth + auto-join; Android deep links (`https://host/join/CODE`, `securetalk://join?c=CODE`) with onNewIntent routing and pending-code consumption from Home. Contract fix: ChannelOut now echoes `owner_id`/`created_at` to match the Android ChannelResponse parser. Found & fixed during live testing: tokens were memory-only → after app restart every authenticated call 401'd; tokens now persist (SharedPreferences-backed TokenStore) and a TokenAuthenticator refreshes + retries automatically on 401.
 - Tests: 58 backend tests pass (incl. 3 new preview tests); live server: login → validate → join all 200 (`/join` returns owner_id); web container rebuilt and deployed (200 on /join/).
 - Acceptance: deep-link join flow works web + android + server | Remaining: on-device PTT walkthrough (device offline).
+
+### T-5.J6 - CI status (phase 5 close-out)
+- Status: VERIFIED - all workflows green (android, backend, web, docker, deploy) on commit `6668a2b`.
+- Release v0.1.0 assets refreshed with the token-persistence build: signed `app-release.apk` (~18.4MB) + `app-release.aab`.
+- Live server: `https://wakitaki.sadsirco.ir` health ok; `/join/` SPA 200; login->validate->join chain verified live.
