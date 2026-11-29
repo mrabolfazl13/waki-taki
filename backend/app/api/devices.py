@@ -21,7 +21,7 @@ async def register_device(
     body: DeviceIn,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
-) -> dict:
+) -> DeviceOut:
     active_devices = await session.scalar(
         select(func.count(Device.id)).where(Device.user_id == user.id, Device.revoked_at.is_(None))
     )
@@ -55,7 +55,16 @@ async def register_device(
         session.add(OneTimePrekey(device_id=device.id, key_id=idx, pubkey=pubkey))
     await session.commit()
     await record_security_event(session, "device.registered", user_id=user.id, detail={"device_id": device.id})
-    return {"id": device.id}
+    return DeviceOut(
+        device_id=device.id,
+        user_id=user.id,
+        name=device.name,
+        identity_pubkey=device.identity_pubkey,
+        signing_pubkey=device.signing_pubkey,
+        signed_prekey=device.signed_prekey,
+        prekey_signature="",
+        registered_at=(int(device.registered_at.timestamp() * 1000) if device.registered_at else None),
+    )
 
 
 @router.get("", response_model=list[DeviceOut])
@@ -67,9 +76,14 @@ async def list_devices(
     )
     return [
         DeviceOut(
-            id=d.id,
+            device_id=d.id,
+            user_id=user.id,
             name=d.name,
-            registered_at=d.registered_at.isoformat() if d.registered_at else None,
+            identity_pubkey=d.identity_pubkey,
+            signing_pubkey=d.signing_pubkey,
+            signed_prekey=d.signed_prekey,
+            prekey_signature="",
+            registered_at=(int(d.registered_at.timestamp() * 1000) if d.registered_at else None),
         )
         for d in rows
     ]

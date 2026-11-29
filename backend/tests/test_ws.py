@@ -35,7 +35,7 @@ def _make_device(tc, headers):
         },
     )
     assert r.status_code == 201, r.text
-    return r.json()["id"]
+    return r.json()["device_id"]
 
 MEDIA_HEADER = struct.Struct(">I16sI")
 

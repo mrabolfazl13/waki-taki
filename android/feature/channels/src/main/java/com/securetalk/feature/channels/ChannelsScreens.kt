@@ -145,12 +145,13 @@ fun CreateChannelScreen(
 
 @Composable
 fun JoinChannelScreen(
+    prefillCode: String = "",
     onJoined: (String) -> Unit,
     viewModel: ChannelsViewModel = hiltViewModel(),
 ) {
     val joinResult by viewModel.joinResult.collectAsState()
     val busy by viewModel.busy.collectAsState()
-    var code by remember { mutableStateOf("") }
+    var code by remember { mutableStateOf(prefillCode) }
 
     Column(
         Modifier
@@ -224,14 +225,37 @@ fun ChannelInviteScreen(
         }
         Spacer(Modifier.height(14.dp))
         invite?.let {
+            val context = androidx.compose.ui.platform.LocalContext.current
+            val link = "https://wakitaki.sadsirco.ir/join/${it.inviteCode}"
             StCard(Modifier.padding(horizontal = 16.dp)) {
                 Text("INVITE CODE", style = MaterialTheme.typography.labelLarge, color = t.greyText)
                 Text(it.inviteCode, style = MaterialTheme.typography.headlineMedium, color = t.emerald)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Share the code or QR. Members join with either; max 20 members per channel.",
+                    "Share the link, code or QR. Members join with any of them; max 20 members per channel.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = t.greyText,
+                )
+                Spacer(Modifier.height(10.dp))
+                StButton(
+                    "SHARE INVITE LINK",
+                    {
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                android.content.Intent.EXTRA_TEXT,
+                                "به گفتگوی خصوصی ما در WakiTaki بپیوند: $link",
+                            )
+                        }
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent.createChooser(send, "Share invite"),
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    style = com.securetalk.core.design.StButtonStyle.Ghost,
+                    compact = true,
                 )
             }
         }

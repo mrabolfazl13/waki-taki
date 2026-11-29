@@ -10,6 +10,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.securetalk.app.navigation.InviteLinkRouter
 import com.securetalk.app.session.SessionController
 import com.securetalk.app.service.PttSessionService
 import com.securetalk.feature.authentication.DeviceVerificationScreen
@@ -45,7 +46,7 @@ object Routes {
     const val DEVICE_VERIFY = "auth/device"
     const val HOME = "home"
     const val CREATE_CHANNEL = "channels/create"
-    const val JOIN_CHANNEL = "channels/join"
+    const val JOIN_CHANNEL = "channels/join?code={code}"
     const val CHANNEL_INVITE = "channels/{channelId}/invite"
     const val ACTIVE_CHANNEL = "channel/{channelId}?name={name}"
     const val CHANNEL_SETTINGS = "channel/{channelId}/settings"
@@ -129,6 +130,18 @@ fun SecureTalkApp(
 
         // ---- home (1) ---------------------------------------------------------------------
         composable(Routes.HOME) {
+            // Deep-linked invitation codes jump straight into the join flow
+            // (works for cold start and while the app is already on Home).
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                InviteLinkRouter.pending.collect { code ->
+                    if (code != null) {
+                        InviteLinkRouter.consume()
+                        navController.navigate(
+                            Routes.JOIN_CHANNEL.replace("{code}", android.net.Uri.encode(code)),
+                        )
+                    }
+                }
+            }
             HomeScreen(
                 onOpenChannel = { id, name ->
                     navController.navigate("channel/$id?name=" + android.net.Uri.encode(name))
@@ -145,8 +158,14 @@ fun SecureTalkApp(
                 onCreated = { id -> navController.navigate(Routes.CHANNEL_INVITE.replace("{channelId}", id)) },
             )
         }
-        composable(Routes.JOIN_CHANNEL) {
-            JoinChannelScreen(onJoined = { id -> navController.navigate(Routes.HOME) })
+        composable(
+            Routes.JOIN_CHANNEL,
+            arguments = listOf(navArgument("code") { defaultValue = "" }),
+        ) { entry ->
+            JoinChannelScreen(
+                prefillCode = entry.arguments?.getString("code") ?: "",
+                onJoined = { id -> navController.navigate(Routes.HOME) },
+            )
         }
         composable(Routes.CHANNEL_INVITE) { entry ->
             val channelId = entry.arguments?.getString("channelId") ?: ""

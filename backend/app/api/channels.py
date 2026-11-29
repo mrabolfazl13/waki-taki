@@ -8,7 +8,7 @@ import json
 import secrets
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -64,7 +64,7 @@ async def create_channel(
         Membership(channel_id=channel.id, user_id=user.id, role=MemberRole.ADMIN)
     )
     await session.commit()
-    return ChannelOut(id=channel.id, name=channel.name, epoch=channel.epoch, member_count=1, is_owner=True)
+    return ChannelOut(id=channel.id, name=channel.name, owner_id=channel.owner_id, epoch=channel.epoch, member_count=1, is_owner=True, created_at=int(channel.created_at.timestamp() * 1000) if channel.created_at else 0)
 
 
 @router.get("", response_model=list[ChannelOut])
@@ -82,9 +82,11 @@ async def list_channels(
             ChannelOut(
                 id=channel.id,
                 name=channel.name,
+                owner_id=channel.owner_id,
                 epoch=channel.epoch,
                 member_count=await _member_count(session, channel.id),
                 is_owner=channel.owner_id == user.id,
+                created_at=int(channel.created_at.timestamp() * 1000) if channel.created_at else 0,
             )
         )
     return out
@@ -129,7 +131,7 @@ async def join_channel(
     if existing is not None:
         count = await _member_count(session, channel_id)
         return ChannelOut(
-            id=channel.id, name=channel.name, epoch=channel.epoch,
+            id=channel.id, name=channel.name, owner_id=channel.owner_id, epoch=channel.epoch,
             member_count=count, is_owner=channel.owner_id == user.id,
         )
     # Hash comparison (timing-safe) against stored code hashes.
@@ -163,7 +165,7 @@ async def join_channel(
         json.dumps({"channel_id": channel_id, "event": "member_joined", "user_id": user.id}),
     )
     return ChannelOut(
-        id=channel.id, name=channel.name, epoch=channel.epoch,
+        id=channel.id, name=channel.name, owner_id=channel.owner_id, epoch=channel.epoch,
         member_count=count + 1, is_owner=False,
     )
 
@@ -279,6 +281,40 @@ async def validate_invite(
 
 
 invites_router = APIRouter(prefix="/invites", tags=["invites"])
+
+
+@invites_router.get("/{invite_code}/preview", response_model=InviteValidateOut)
+async def preview_invite(
+    invite_code: str,
+    request: Request,
+    session: AsyncSession = Depends(get_db),
+    redis=Depends(get_redis),
+) -> InviteValidateOut:
+    """Public invite preview for join deep links (no auth required).
+
+    The invite code is 24 bytes of url-safe entropy, so guessing is infeasible;
+    this endpoint is additionally rate-limited per client IP to blunt
+    brute-force probing. Returns only non-sensitive channel metadata.
+    """
+    ip = request.client.host if request.client else "unknown"
+    if not await check_rate_limit(redis, f"invite_preview:{ip}", 10, settings.auth_rate_window_seconds):
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "rate_limited")
+    candidates = await session.scalars(select(Invite).where(Invite.expires_at > utcnow()))
+    for cand in candidates:
+        if cand.used_count >= cand.max_uses:
+            continue
+        if hmac.compare_digest(cand.code_hash, _hash_code(invite_code.strip())):
+            channel = await session.get(Channel, cand.channel_id)
+            if channel is None or channel.deleted_at is not None:
+                break
+            full = await _member_count(session, channel.id) >= settings.max_channel_members
+            return InviteValidateOut(
+                valid=not full,
+                channel_id=channel.id,
+                channel_name=channel.name,
+                reason="channel_full" if full else None,
+            )
+    return InviteValidateOut(valid=False, reason="invalid_or_expired")
 
 
 @invites_router.post("/validate", response_model=InviteValidateOut)

@@ -6,24 +6,41 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
 
+/** Persists tokens across process restarts (implemented with SharedPreferences in :app). */
+interface TokenStore {
+    fun save(access: String?, refresh: String?)
+    fun load(): Pair<String, String>?
+}
+
 /** Holds JWT access/refresh tokens with rotation (15 min / 30 d, ARCHITECTURE §5). */
-class TokenManager {
+class TokenManager(private val store: TokenStore? = null) {
     @Volatile var accessToken: String? = null
     @Volatile var refreshToken: String? = null
     @Volatile var expiresAtMs: Long = 0
 
     val hasSession: Boolean get() = !accessToken.isNullOrBlank()
 
+    init {
+        // Restore a persisted session so the app keeps working after restart.
+        store?.load()?.let { (access, refresh) ->
+            accessToken = access
+            refreshToken = refresh
+            expiresAtMs = 0 // unknown; the authenticator refreshes on first 401
+        }
+    }
+
     fun update(access: String, refresh: String, expiresInSec: Long) {
         accessToken = access
         refreshToken = refresh
         expiresAtMs = System.currentTimeMillis() + expiresInSec * 1000
+        store?.save(access, refresh)
     }
 
     fun clear() {
         accessToken = null
         refreshToken = null
         expiresAtMs = 0
+        store?.save(null, null)
     }
 }
 
@@ -60,6 +77,8 @@ class TokenAuthenticator(
             tokens.clear()
             return null
         }
+        // Never retry the exact request that already failed with the same
+        // (just-cleared) token more than once — okhttp handles the retry hop.
         tokens.update(newTokens.first, newTokens.second, 15 * 60)
         return response.request.newBuilder()
             .header("Authorization", "Bearer ${newTokens.first}")

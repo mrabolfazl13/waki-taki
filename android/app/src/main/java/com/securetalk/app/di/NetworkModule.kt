@@ -113,9 +113,30 @@ object AppModule {
 
     // ---- network ---------------------------------------------------------------------------
 
+    /** Tokens survive process restarts (the join flow 401 bug after relaunch). */
     @Provides
     @Singleton
-    fun tokenManager(): TokenManager = TokenManager()
+    fun tokenStore(@ApplicationContext context: Context): com.securetalk.core.network.auth.TokenStore {
+        val prefs = context.getSharedPreferences("securetalk_tokens", Context.MODE_PRIVATE)
+        return object : com.securetalk.core.network.auth.TokenStore {
+            override fun save(access: String?, refresh: String?) {
+                prefs.edit()
+                    .putString("access", access)
+                    .putString("refresh", refresh)
+                    .apply()
+            }
+
+            override fun load(): Pair<String, String>? {
+                val access = prefs.getString("access", null)
+                val refresh = prefs.getString("refresh", null)
+                return if (access != null && refresh != null) access to refresh else null
+            }
+        }
+    }
+
+    @Provides
+    @Singleton
+    fun tokenManager(store: com.securetalk.core.network.auth.TokenStore): TokenManager = TokenManager(store)
 
     @Provides
     @Singleton
@@ -145,10 +166,23 @@ object AppModule {
         val restBaseUrl = baseUrl.value.trimEnd('/') + "/api/v1/"
         // Retrofit uses its own client with auth headers; token refresh reuses a bare client
         // to avoid a circular construction between Retrofit and OkHttpClient.
+        // The authenticator resolves the api lazily (set right after retrofit.create)
+        // so 401s trigger the refresh flow and a retry (ARCHITECTURE §5 rotation).
+        val apiRef = java.util.concurrent.atomic.AtomicReference<SecureTalkApi?>(null)
         val baseClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .addInterceptor(AuthInterceptor(tokens))
+            .authenticator(
+                com.securetalk.core.network.auth.TokenAuthenticator(tokens) { refresh ->
+                    apiRef.get()?.let { api ->
+                        kotlinx.coroutines.runBlocking {
+                            runCatching { api.refresh(com.securetalk.core.network.api.RefreshRequest(refresh)) }
+                                .getOrNull()
+                        }?.let { it.access_token to it.refresh_token }
+                    }
+                },
+            )
             .build()
         val retrofit = Retrofit.Builder()
             .baseUrl(restBaseUrl)
@@ -156,6 +190,7 @@ object AppModule {
             .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
             .build()
         val api = retrofit.create(SecureTalkApi::class.java)
+        apiRef.set(api)
         // keep baseUrl switchable: recreate is avoided by only supporting runtime change
         // through app restart (documented); transports read BaseUrl at connect time.
         return api

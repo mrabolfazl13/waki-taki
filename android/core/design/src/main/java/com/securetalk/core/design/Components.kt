@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -152,16 +153,17 @@ fun StCard(
     Box(
         modifier = (if (onClick != null) base.clickable(onClick = onClick) else base).then(modifier),
     ) {
-        if (accent != null) {
-            Box(
-                Modifier
-                    .padding(start = 0.dp)
-                    .width(3.dp)
-                    .matchParentSize()
-                    .background(accent),
-            )
+        Row(Modifier.height(androidx.compose.foundation.layout.IntrinsicSize.Min)) {
+            if (accent != null) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .fillMaxHeight()
+                        .background(accent),
+                )
+            }
+            Column(Modifier.padding(16.dp).weight(1f), content = content)
         }
-        Column(Modifier.padding(16.dp), content = content)
     }
 }
 

@@ -115,7 +115,7 @@ async def make_device(client, headers, device_hex: str | None = None) -> str:
         },
     )
     assert r.status_code == 201, r.text
-    device_id = r.json()["id"]
+    device_id = r.json()["device_id"]
     return device_id
 
 

@@ -35,6 +35,20 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Invitation deep links: https App Link + custom scheme -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="wakitaki.sadsirco.ir" android:pathPrefix="/join/" />
+                <data android:scheme="https" android:host="wakitaki.absadeghi.ir" android:pathPrefix="/join/" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="securetalk" android:host="join" />
+            </intent-filter>
         </activity>
 
         <!-- PTT session: keeps the microphone path alive during transmission.

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from typing import Literal
 
+import pydantic
 from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 
 
@@ -57,18 +58,39 @@ class RefreshIn(BaseModel):
     refresh_token: str
 
 
+class PrekeyIn(BaseModel):
+    """Accepts Android {key_id, pubkey} objects and web/legacy raw strings."""
+    model_config = pydantic.ConfigDict(populate_by_name=True)
+
+    id: int | None = Field(default=None, alias="key_id", validation_alias=pydantic.AliasChoices("key_id", "id"))
+    public: str | None = Field(default=None, alias="pubkey", validation_alias=pydantic.AliasChoices("pubkey", "public"))
+
+
 class DeviceIn(BaseModel):
     identity_pubkey: str = Field(min_length=16, max_length=512)
     signing_pubkey: str = Field(min_length=16, max_length=512)
     signed_prekey: str = Field(min_length=16, max_length=512)
     name: str | None = Field(default=None, max_length=64)
-    one_time_prekeys: list[str] = Field(default_factory=list, max_length=100)
+    one_time_prekeys: list[str | PrekeyIn] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def normalize_prekeys(self):
+        self.one_time_prekeys = [
+            (k.public or "") if isinstance(k, PrekeyIn) else k for k in self.one_time_prekeys
+        ]
+        return self
 
 
 class DeviceOut(BaseModel):
-    id: str
-    name: str | None
-    registered_at: str | None = None
+    """Extended shape matching the Android DeviceResponse contract."""
+    device_id: str
+    user_id: str
+    name: str | None = None
+    identity_pubkey: str = ""
+    signing_pubkey: str = ""
+    signed_prekey: str = ""
+    prekey_signature: str = ""
+    registered_at: int | None = None
 
 
 class ChannelIn(BaseModel):
@@ -84,11 +106,14 @@ class ChannelIn(BaseModel):
 
 
 class ChannelOut(BaseModel):
+    """Matches the Android ChannelResponse contract (owner_id required)."""
     id: str
     name: str
+    owner_id: str = ""
     epoch: int
     member_count: int = 0
     is_owner: bool = False
+    created_at: int = 0
 
 
 class JoinIn(BaseModel):

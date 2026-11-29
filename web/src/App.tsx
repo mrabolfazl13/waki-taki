@@ -1,6 +1,7 @@
 import { Route, Routes } from "react-router-dom";
 import { RequireAuth } from "./components/layout";
 import LoginPage from "./pages/LoginPage";
+import JoinPage from "./pages/JoinPage";
 import DashboardPage from "./pages/DashboardPage";
 import UsersPage from "./pages/UsersPage";
 import DevicesPage from "./pages/DevicesPage";
@@ -21,6 +22,8 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/join/:code" element={<JoinPage />} />
+      <Route path="/join" element={<JoinPage />} />
       <Route element={<RequireAuth />}>
         <Route index element={<DashboardPage />} />
         <Route path="/users" element={<UsersPage />} />

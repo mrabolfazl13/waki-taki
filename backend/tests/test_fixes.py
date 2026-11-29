@@ -137,7 +137,7 @@ async def test_device_limit_and_prekey_validation(client):
 
     # Revoking one frees a slot.
     devices = (await client.get("/api/v1/devices", headers=h)).json()
-    assert (await client.delete(f"/api/v1/devices/{devices[0]['id']}", headers=h)).status_code == 204
+    assert (await client.delete(f"/api/v1/devices/{devices[0]['device_id']}", headers=h)).status_code == 204
     assert (await client.post("/api/v1/devices", headers=h, json=base)).status_code == 201
 
 

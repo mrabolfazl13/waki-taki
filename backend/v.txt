@@ -1,0 +1,2 @@
+validate: 200 {"valid":true,"channel_id":"69714c8795204a6c8cf4c55cfd5e0a33","channel_name":"تیم تست","reason":null}
+channels: [{"id":"69714c8795204a6c8cf4c55cfd5e0a33","name":"تیم تست","owner_id":"","epoch":1,"member_count":1,"is_owner":true,"created_at":0}]
