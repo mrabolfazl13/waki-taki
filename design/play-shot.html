@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<style>
+  *{box-sizing:border-box; margin:0; padding:0}
+  html,body{width:1080px; height:1920px; overflow:hidden}
+  body{display:flex; flex-direction:column; background:#0B0F17; font-family:'Vazirmatn',sans-serif; color:#E8EEF7}
+  @font-face{font-family:'Vazirmatn'; src:url('https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/fonts/ttf/Vazirmatn-Regular.ttf')}
+  .sb{display:flex; justify-content:space-between; padding:22px 40px 8px; font-size:22px; color:#8B99B0}
+  .tbar{display:flex; justify-content:space-between; align-items:center; padding:36px 40px 20px}
+  .tbar h1{font-size:56px; font-weight:800}
+  .tbar .u{display:flex; align-items:center; gap:14px; color:#8B99B0; font-size:26px}
+  .av{width:64px; height:64px; border-radius:50%; background:#2EE6A8; color:#06251A; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:28px}
+  .strip{display:flex; gap:18px; padding:0 40px}
+  .chip{flex:1; background:#121826; border:1px solid #1E2A3E; border-radius:24px; padding:24px}
+  .chip .v{font-size:34px; font-weight:800}
+  .chip .k{font-size:22px; color:#8B99B0; margin-top:8px}
+  .dot{display:inline-block; width:16px; height:16px; border-radius:50%; background:#2EE6A8; margin-left:10px; box-shadow:0 0 0 7px rgba(46,230,168,.15)}
+  .card{background:#121826; border:1px solid #1E2A3E; border-radius:30px; padding:34px; position:relative; overflow:hidden}
+  .edge::before{content:''; position:absolute; right:0; top:0; bottom:0; width:7px; background:#2EE6A8; border-radius:0 7px 7px 0}
+  .lbl{font-size:24px; font-weight:800; color:#2EE6A8}
+  .mut{color:#8B99B0; font-size:26px; line-height:1.9}
+  .body{flex:1; padding:0 40px; display:flex; flex-direction:column; gap:26px}
+  .rowline{display:flex; justify-content:space-between; align-items:center}
+  .badge{font-size:22px; font-weight:800; color:#2EE6A8; background:rgba(46,230,168,.1); padding:12px 22px; border-radius:14px}
+  .ch{display:flex; align-items:center; gap:22px; background:#0E1420; border:1px solid #1E2A3E; border-radius:26px; padding:24px 26px}
+  .ch .nm{font-size:32px; font-weight:700}
+  .ch .st{font-size:23px; color:#8B99B0; margin-top:6px}
+  .avsm{width:76px; height:76px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-weight:800; font-size:30px; color:#06251A}
+  .speaking{outline:5px solid #2EE6A8; outline-offset:4px}
+  .pttwrap{margin-top:auto; padding-bottom:56px; display:flex; flex-direction:column; align-items:center; gap:26px}
+  .state{font-size:24px; font-weight:800; color:#8B99B0}
+  .ptt{width:250px; height:250px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, #1A2334, #0E1524 70%);
+    border:3px solid #1E2A3E; display:flex; align-items:center; justify-content:center;
+    box-shadow:0 0 0 2px rgba(198,246,85,.08), 0 30px 70px -20px rgba(0,0,0,.6)}
+  .ptt .core{width:160px; height:160px; border-radius:50%; background:rgba(46,230,168,.07); display:flex; align-items:center; justify-content:center}
+  .mic{width:86px; height:120px; background:#C6F655; border-radius:44px; position:relative}
+  .mic::before{content:''; position:absolute; bottom:-26px; left:50%; transform:translateX(-50%); width:8px; height:26px; background:#C6F655}
+  .mic::after{content:''; position:absolute; bottom:-52px; left:50%; transform:translateX(-50%); width:64px; height:9px; border-radius:6px; background:#C6F655}
+  .nav{flex-shrink:0; display:flex; justify-content:space-around; padding:30px 0 46px; border-top:1px solid #1E2A3E; background:#0E1420}
+  .nav .it{display:flex; flex-direction:column; align-items:center; gap:10px; font-size:22px; color:#8B99B0}
+  .nav .it.on{color:#2EE6A8}
+  .ic{width:34px; height:34px; border-radius:10px; border:3px solid currentColor; position:relative}
+  .nav .it.on .ic{background:rgba(46,230,168,.18); border-color:#2EE6A8}
+</style>
+</head>
+<body>
+  <div class="sb"><span>۱۴:۳۰</span><div style="display:flex; gap:16px"><span>▮▮▮</span><span>۵G</span><span>۹۵٪</span></div></div>
+  <div class="tbar">
+    <div class="u"><div class="av">ح</div><span>حسین</span></div>
+    <h1>مرکز فرماندهی</h1>
+  </div>
+  <div class="body">
+    <div class="strip">
+      <div class="chip"><div class="v"><span class="dot"></span>متصل</div><div class="k">سرور اینترنتی</div></div>
+      <div class="chip"><div class="v">۲/۸</div><div class="k">آنلاین در کانال</div></div>
+      <div class="chip"><div class="v" style="color:#2EE6A8">سالم</div><div class="k">رمزنگاری</div></div>
+    </div>
+
+    <div class="card edge">
+      <div class="rowline">
+        <div>
+          <div class="lbl">رمزنگاری سرتاسری فعال</div>
+          <div class="mut">رمزنگاری گروهی با کلید فرستنده؛ سرور هرگز به صدا دسترسی ندارد</div>
+        </div>
+        <div class="badge">اتصال امن</div>
+      </div>
+    </div>
+
+    <div style="display:flex; flex-direction:column; gap:16px">
+      <div class="ch" style="border-color:rgba(198,246,85,.35)">
+        <div class="avsm speaking" style="background:#2EE6A8">ت</div>
+        <div style="flex:1"><div class="nm">تیم عملیات</div><div class="st">۲ صحبت — <span style="color:#C6F655; font-weight:700">در حال پخش</span></div></div>
+        <div class="badge" style="color:#C6F655; background:rgba(198,246,85,.1)">ورود</div>
+      </div>
+      <div class="ch">
+        <div class="avsm" style="background:#26C6DA">خ</div>
+        <div style="flex:1"><div class="nm">خانواده</div><div class="st">۵ عضو — همه آفلاین</div></div>
+        <div class="badge">آرام</div>
+      </div>
+      <div class="ch">
+        <div class="avsm" style="background:#FFB300">پ</div>
+        <div style="flex:1"><div class="nm">پروژه ساختمان</div><div class="st">۳ عضو — ۱ آنلاین</div></div>
+        <div class="badge">آرام</div>
+      </div>
+    </div>
+
+    <div class="card" style="padding:26px 30px">
+      <div class="lbl" style="color:#8B99B0; font-size:22px">آخرین رویدادها</div>
+      <div class="mut" style="font-size:24px; margin-top:14px">· حسین به «تیم عملیات» پیوست</div>
+      <div class="mut" style="font-size:24px">· چرخش کلید گروه انجام شد</div>
+      <div class="mut" style="font-size:24px">· پیام صوتی ۴۷ ثانیه‌ای رمزگذاری شد</div>
+    </div>
+
+    <div class="pttwrap">
+      <div class="state">برای صحبت، نگه دارید</div>
+      <div class="ptt"><div class="core"><div class="mic"></div></div></div>
+      <div class="mut" style="font-size:22px">حالت قفل: مجاز — صف کف: ۰</div>
+    </div>
+  </div>
+  <div class="nav">
+    <div class="it on"><div class="ic"></div>خانه</div>
+    <div class="it"><div class="ic"></div>کانال‌ها</div>
+    <div class="it"><div class="ic"></div>افراد</div>
+    <div class="it"><div class="ic"></div>تنظیمات</div>
+  </div>
+</body>
+</html>
