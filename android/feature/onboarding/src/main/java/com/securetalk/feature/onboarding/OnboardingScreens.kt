@@ -105,36 +105,35 @@ fun WelcomeScreen(
                 )
             }
             Spacer(Modifier.height(14.dp))
-            Text("WakiTaki", style = MaterialTheme.typography.displaySmall)
+            Text("واکی‌تاکی", style = MaterialTheme.typography.displaySmall)
             Text(
-                "Encrypted push-to-talk for teams",
+                "گفتگوی فشاری رمزنگاری‌شده برای تیم‌ها",
                 style = MaterialTheme.typography.bodyLarge,
                 color = t.greyText,
             )
         }
         Spacer(Modifier.height(28.dp))
         StCard(Modifier.fillMaxWidth(), accent = t.emerald) {
-            Text("END-TO-END ENCRYPTED VOICE", style = MaterialTheme.typography.labelLarge, color = t.emerald)
+            Text("صدای رمزنگاری‌شده سرتاسری", style = MaterialTheme.typography.labelLarge, color = t.emerald)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Sender-key group encryption with pairwise key distribution. " +
-                    "Relays and hosts relay opaque packets only — they cannot decrypt your audio.",
+                "رمزنگاری گروهی با کلید فرستنده و توزیع جفتی کلیدها. " +
+                    "بازپخش‌کننده‌ها و میزبان‌ها فقط بسته‌های رمز و نامفهوم جابه‌جا می‌کنند — هرگز نمی‌توانند صدای شما را رمزگشایی کنند.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Spacer(Modifier.height(12.dp))
         StCard(Modifier.fillMaxWidth(), accent = t.teal) {
-            Text("TWO MODES", style = MaterialTheme.typography.labelLarge, color = t.teal)
+            Text("دو حالت اتصال", style = MaterialTheme.typography.labelLarge, color = t.teal)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Internet: connect to a SecureTalk server. Offline: one device acts as a " +
-                    "local host on Wi-Fi/hotspot and relays encrypted packets. Switching modes " +
-                    "always re-establishes security sessions.",
+                "اینترنت: اتصال به سرور واکی‌تاکی. آفلاین: یک گوشی میزبان محلی روی وای‌فای/هات‌اسپات می‌شود و بسته‌های رمز را پخش می‌کند. " +
+                    "تعویض حالت همیشه نشست‌های امنیتی را از نو برقرار می‌کند.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Spacer(Modifier.height(32.dp))
-        StButton("GET STARTED", onGetStarted, Modifier.fillMaxWidth())
+        StButton("شروع کنید", onGetStarted, Modifier.fillMaxWidth())
     }
 }
 
@@ -151,20 +150,20 @@ fun PermissionsScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("Permissions", style = MaterialTheme.typography.headlineMedium)
+        Text("مجوزها", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(10.dp))
         StCard(accent = t.amber) {
-            Text("MICROPHONE", style = MaterialTheme.typography.labelLarge, color = t.amber)
+            Text("میکروفون", style = MaterialTheme.typography.labelLarge, color = t.amber)
             Text(
-                "Push-to-talk capture (VOICE_COMMUNICATION audio path with echo cancellation and noise suppression).",
+                "ضبط صحبت فشاری (مسیر صوتی VOICE_COMMUNICATION با حذف اکو و حذف نویز).",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Spacer(Modifier.height(10.dp))
         StCard(accent = t.emerald) {
-            Text("NOTIFICATIONS", style = MaterialTheme.typography.labelLarge, color = t.emerald)
+            Text("اعلان‌ها", style = MaterialTheme.typography.labelLarge, color = t.emerald)
             Text(
-                "The PTT session and local host run as foreground services so calls survive backgrounding.",
+                "نشست صحبت و میزبان محلی به‌صورت سرویس پیش‌زمینه اجرا می‌شوند تا مکالمه هنگام پس‌زمینه قطع نشود.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -174,7 +173,7 @@ fun PermissionsScreen(
             onAllGranted = onGranted,
             onDenied = onGranted, // allow proceeding; PTT will re-request
         )
-        StButton("ALLOW AND CONTINUE", onGranted, Modifier.fillMaxWidth())
+        StButton("اجازه می‌دهم، ادامه", onGranted, Modifier.fillMaxWidth())
     }
 }
 
@@ -192,29 +191,29 @@ fun ModeSelectScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("Choose mode", style = MaterialTheme.typography.headlineMedium)
+        Text("حالت را انتخاب کنید", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(20.dp))
         StCard(Modifier.fillMaxWidth(), accent = t.lime, onClick = onPickInternet) {
-            Text("INTERNET MODE", style = MaterialTheme.typography.labelLarge, color = t.lime)
+            Text("حالت اینترنت", style = MaterialTheme.typography.labelLarge, color = t.lime)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Connect to a SecureTalk server over HTTPS/WSS. Server coordinates floors and relays encrypted media.",
+                "اتصال به سرور واکی‌تاکی از طریق HTTPS/WSS. سرور کف صحبت را هماهنگ می‌کند و صدای رمز را پخش می‌کند.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Spacer(Modifier.height(12.dp))
         StCard(Modifier.fillMaxWidth(), accent = t.teal, onClick = onPickLocal) {
-            Text("OFFLINE MODE", style = MaterialTheme.typography.labelLarge, color = t.teal)
+            Text("حالت آفلاین", style = MaterialTheme.typography.labelLarge, color = t.teal)
             Spacer(Modifier.height(6.dp))
             Text(
-                "Same Wi-Fi or hotspot. One device hosts; peers discover it via NSD or QR. No server, no internet.",
+                "همان وای‌فای یا هات‌اسپات. یک گوشی میزبان می‌شود؛ بقیه با NSD یا کد QR آن را می‌یابند. بدون سرور و بدون اینترنت.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Spacer(Modifier.height(24.dp))
         viewModel // touch to keep VM alive for onboarding completion
         StButton(
-            "DECIDE LATER",
+            "بعداً تصمیم می‌گیرم",
             { viewModel.completeOnboarding() },
             Modifier.fillMaxWidth(),
             style = StButtonStyle.Ghost,

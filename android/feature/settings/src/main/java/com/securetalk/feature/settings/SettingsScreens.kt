@@ -94,7 +94,7 @@ fun SettingsScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        StTopBar(title = "Settings")
+        StTopBar(title = "تنظیمات")
 
         // ---- identity ------------------------------------------------------------
         StCard(
@@ -105,7 +105,7 @@ fun SettingsScreen(
                 StAvatar(session.displayName.ifBlank { settings.displayName }, size = 46.dp)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        session.displayName.ifBlank { settings.displayName.ifBlank { "Not signed in" } },
+                        session.displayName.ifBlank { settings.displayName.ifBlank { "بدون ورود" } },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -117,42 +117,42 @@ fun SettingsScreen(
             }
         }
 
-        StSectionLabel("ACCOUNT")
+        StSectionLabel("حساب")
         StCard(Modifier.padding(horizontal = 16.dp)) {
-            StTextField(value = name, onValueChange = { name = it }, label = "Display name")
+            StTextField(value = name, onValueChange = { name = it }, label = "نام نمایشی")
             Spacer(Modifier.height(10.dp))
-            StButton("SAVE NAME", { viewModel.setDisplayName(name) }, compact = true)
+            StButton("ذخیره نام", { viewModel.setDisplayName(name) }, compact = true)
         }
 
-        StSectionLabel("NETWORK")
+        StSectionLabel("شبکه")
         StCard(Modifier.padding(horizontal = 16.dp)) {
-            StTextField(value = url, onValueChange = { url = it }, label = "API base URL (/api/v1)")
+            StTextField(value = url, onValueChange = { url = it }, label = "آدرس سرور (‎/api/v1)‎")
             Spacer(Modifier.height(10.dp))
-            StButton("SAVE SERVER", { viewModel.setApiBaseUrl(url) }, compact = true)
+            StButton("ذخیره سرور", { viewModel.setApiBaseUrl(url) }, compact = true)
         }
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StButton("DEVICES", onGoDevices, style = StButtonStyle.Ghost, compact = true)
-            StButton("DIAGNOSTICS", onGoDiagnostics, style = StButtonStyle.Ghost, compact = true)
-            StButton("SECURITY", onGoSecurity, style = StButtonStyle.Ghost, compact = true)
+            StButton("دستگاه‌ها", onGoDevices, style = StButtonStyle.Ghost, compact = true)
+            StButton("عیب‌یابی", onGoDiagnostics, style = StButtonStyle.Ghost, compact = true)
+            StButton("امنیت", onGoSecurity, style = StButtonStyle.Ghost, compact = true)
         }
 
-        StSectionLabel("AUDIO & PRIVACY")
+        StSectionLabel("صدا و حریم خصوصی")
         StCard(Modifier.padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
-                    Text("Default to speaker on PTT", style = MaterialTheme.typography.bodyLarge)
-                    Text("Route transmission to the loudspeaker", style = MaterialTheme.typography.labelSmall, color = t.greyText)
+                    Text("پیش‌فرض: بلندگو هنگام صحبت", style = MaterialTheme.typography.bodyLarge)
+                    Text("ارسال صدا به بلندگوی گوشی", style = MaterialTheme.typography.labelSmall, color = t.greyText)
                 }
                 StSwitch(checked = settings.defaultSpeaker, onCheckedChange = viewModel::setDefaultSpeaker)
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
-                    Text("Diagnostics collection", style = MaterialTheme.typography.bodyLarge)
-                    Text("Record connection transitions locally", style = MaterialTheme.typography.labelSmall, color = t.greyText)
+                    Text("گردآوری عیب‌یابی", style = MaterialTheme.typography.bodyLarge)
+                    Text("ذخیره محلی تغییرات اتصال", style = MaterialTheme.typography.labelSmall, color = t.greyText)
                 }
                 StSwitch(checked = settings.diagnosticsEnabled, onCheckedChange = viewModel::setDiagnostics)
             }
@@ -160,7 +160,7 @@ fun SettingsScreen(
 
         Spacer(Modifier.height(16.dp))
         StButton(
-            "LOG OUT",
+            "خروج از حساب",
             { viewModel.logout(onLogout) },
             Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
             style = StButtonStyle.Danger,
@@ -181,29 +181,28 @@ fun AudioSettingsScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        StTopBar(title = "Audio")
-        StSectionLabel("CODEC")
+        StTopBar(title = "صدا")
+        StSectionLabel("کدک")
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.teal) {
             Text(
-                "Opus via MediaCodec on Android 10+ (API 29). Devices on API 26-28 use the " +
-                    "AAC-LC MediaCodec fallback — channels pick one codec per epoch.",
+                "Opus با MediaCodec روی اندروید ۱۰ به بالا (API 29). گوشی‌های API 26-28 از " +
+                    "جایگزین AAC-LC استفاده می‌کنند — هر کانال در هر دوره یک کدک انتخاب می‌کند.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        StSectionLabel("AUDIO PATH")
+        StSectionLabel("مسیر صوتی")
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.emerald) {
             Text(
-                "Capture uses the VOICE_COMMUNICATION audio path (platform echo cancellation " +
-                    "and noise suppression), 48 kHz mono, 20 ms frames. Playback uses the " +
-                    "low-latency AudioTrack with an adaptive jitter buffer (max 400 ms) and " +
-                    "silence-based packet-loss concealment.",
+                "ضبط از مسیر VOICE_COMMUNICATION (حذف اکو و نویز سیستمی)، مونو ۴۸ کیلوهرتز، فریم‌های ۲۰ میلی‌ثانیه. " +
+                    "پخش با AudioTrack کم‌تأخیر و بافر جیتر انطباقی (حداکثر ۴۰۰ میلی‌ثانیه) و " +
+                    "پوشانش گم‌شدن بسته بر پایه سکوت است.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        StSectionLabel("OUTPUT")
+        StSectionLabel("خروجی")
         StCard(Modifier.padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("Default to speaker", style = MaterialTheme.typography.bodyLarge)
+                Text("پیش‌فرض: بلندگو", style = MaterialTheme.typography.bodyLarge)
                 StSwitch(checked = settings.defaultSpeaker, onCheckedChange = viewModel::setDefaultSpeaker)
             }
         }

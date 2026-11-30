@@ -83,16 +83,16 @@ fun DevicesScreen(
 
     val t = stTokens()
     Column(Modifier.fillMaxSize()) {
-        StTopBar(title = "Devices", trailing = { StChip("${devices.size} REGISTERED") })
+        StTopBar(title = "دستگاه‌ها", trailing = { StChip("${devices.size} REGISTERED") })
         error?.let {
             Text(it, color = t.txRed, modifier = Modifier.padding(horizontal = 16.dp))
         }
         when {
             loading -> StateBlock(title = "Loading devices...", loading = true)
             devices.isEmpty() -> StateBlock(
-                title = "No devices registered",
+                title = "هیچ دستگاهی ثبت نشده",
                 detail = "Devices register identity keys and prekeys when you sign in.",
-                actionLabel = "RETRY",
+                actionLabel = "تلاش مجدد",
                 onAction = viewModel::load,
             )
             else -> LazyColumn(Modifier.fillMaxSize()) {
@@ -112,7 +112,7 @@ fun DevicesScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         StButton(
-                            "REVOKE",
+                            "لغو",
                             { viewModel.revoke(device.device_id) },
                             style = StButtonStyle.Ghost,
                             compact = true,

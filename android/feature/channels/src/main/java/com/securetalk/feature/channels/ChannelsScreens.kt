@@ -85,7 +85,7 @@ class ChannelsViewModel @Inject constructor(
         viewModelScope.launch {
             channelManager.joinChannel(code.trim())
                 .onSuccess { _joinResult.value = it }
-                .onFailure { _error.value = it.message ?: "Invite invalid or unreachable" }
+                .onFailure { _error.value = it.message ?: "دعوت نامعتبر است یا سرور در دسترس نیست" }
             _busy.value = false
         }
     }
@@ -120,17 +120,17 @@ fun CreateChannelScreen(
             .padding(vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        StTopBar(title = "Create channel")
+        StTopBar(title = "ساخت کانال")
         Spacer(Modifier.height(8.dp))
         StCard(Modifier.padding(horizontal = 16.dp)) {
-            StTextField(value = name, onValueChange = { name = it }, label = "Channel name")
+            StTextField(value = name, onValueChange = { name = it }, label = "نام کانال")
             Spacer(Modifier.height(12.dp))
             viewModel.error.collectAsState().value?.let {
                 Text(it, color = stTokens().txRed)
                 Spacer(Modifier.height(8.dp))
             }
             StButton(
-                "CREATE",
+                "ساخت",
                 { viewModel.createChannel(name) },
                 enabled = name.isNotBlank() && !busy,
                 modifier = Modifier.fillMaxWidth(),
@@ -159,14 +159,14 @@ fun JoinChannelScreen(
             .padding(vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        StTopBar(title = "Join with invite")
+        StTopBar(title = "ورود با دعوت")
         Spacer(Modifier.height(8.dp))
         StCard(Modifier.padding(horizontal = 16.dp)) {
             StTextField(
                 value = code,
                 onValueChange = { code = it },
-                label = "Invite code or QR payload",
-                placeholder = "WT-… or payload",
+                label = "کد دعوت یا محتوای QR",
+                placeholder = "WT-… یا محتوای کد",
             )
             Spacer(Modifier.height(12.dp))
             viewModel.error.collectAsState().value?.let {
@@ -174,7 +174,7 @@ fun JoinChannelScreen(
                 Spacer(Modifier.height(8.dp))
             }
             StButton(
-                "JOIN",
+                "ورود به کانال",
                 { viewModel.join(code) },
                 enabled = code.isNotBlank() && !busy,
                 modifier = Modifier.fillMaxWidth(),
@@ -208,7 +208,7 @@ fun ChannelInviteScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        StTopBar(title = "Invite to channel")
+        StTopBar(title = "دعوت به کانال")
         Spacer(Modifier.height(16.dp))
         val payload = invite?.qrPayload
         if (payload != null) {
@@ -216,7 +216,7 @@ fun ChannelInviteScreen(
             StCard(Modifier.padding(horizontal = 16.dp), accent = t.emerald) {
                 Image(
                     bitmap = bitmap.asImageBitmap(),
-                    contentDescription = "Invite QR code",
+                    contentDescription = "کد QR دعوت",
                     modifier = Modifier
                         .size(240.dp)
                         .align(Alignment.CenterHorizontally),
@@ -228,17 +228,17 @@ fun ChannelInviteScreen(
             val context = androidx.compose.ui.platform.LocalContext.current
             val link = "https://wakitaki.sadsirco.ir/join/${it.inviteCode}"
             StCard(Modifier.padding(horizontal = 16.dp)) {
-                Text("INVITE CODE", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+                Text("کد دعوت", style = MaterialTheme.typography.labelLarge, color = t.greyText)
                 Text(it.inviteCode, style = MaterialTheme.typography.headlineMedium, color = t.emerald)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Share the link, code or QR. Members join with any of them; max 20 members per channel.",
+                    "لینک، کد یا QR را به اشتراک بگذارید؛ اعضا با هر سه راه وارد می‌شوند. حداکثر ۲۰ عضو در هر کانال.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = t.greyText,
                 )
                 Spacer(Modifier.height(10.dp))
                 StButton(
-                    "SHARE INVITE LINK",
+                    "اشتراک لینک دعوت",
                     {
                         val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -249,7 +249,7 @@ fun ChannelInviteScreen(
                         }
                         runCatching {
                             context.startActivity(
-                                android.content.Intent.createChooser(send, "Share invite"),
+                                android.content.Intent.createChooser(send, "اشتراک دعوت"),
                             )
                         }
                     },
@@ -260,6 +260,6 @@ fun ChannelInviteScreen(
             }
         }
         Spacer(Modifier.height(20.dp))
-        StButton("DONE", onDone, Modifier.padding(horizontal = 16.dp).fillMaxWidth())
+        StButton("تمام", onDone, Modifier.padding(horizontal = 16.dp).fillMaxWidth())
     }
 }

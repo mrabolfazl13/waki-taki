@@ -62,7 +62,7 @@ class MembersViewModel @Inject constructor(
             _loading.value = true
             val result = channelManager.members(ChannelId(channelId))
             result.onSuccess { _members.value = it }
-                .onFailure { _error.value = it.message ?: "Could not load members" }
+                .onFailure { _error.value = it.message ?: "بارگذاری اعضا ممکن نشد" }
             _loading.value = false
         }
     }
@@ -71,7 +71,7 @@ class MembersViewModel @Inject constructor(
         viewModelScope.launch {
             channelManager.removeMember(ChannelId(channelId), com.securetalk.core.common.model.DeviceId(deviceId))
                 .onSuccess { load(channelId) }
-                .onFailure { _error.value = it.message ?: "Remove failed (owner only)" }
+                .onFailure { _error.value = it.message ?: "حذف ناموفق (فقط مدیر)" }
         }
     }
 
@@ -96,7 +96,7 @@ fun MembersScreen(
 
     Column(Modifier.fillMaxSize()) {
         StTopBar(
-            title = "Members",
+            title = "اعضا",
             trailing = { StChip("${members.size}/20") },
         )
 
@@ -108,14 +108,14 @@ fun MembersScreen(
             loading -> Column {
                 repeat(4) {
                     StCard(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                        Text("Loading members…", style = MaterialTheme.typography.bodyMedium, color = t.greyText)
+                        Text("در حال بارگذاری اعضا…", style = MaterialTheme.typography.bodyMedium, color = t.greyText)
                     }
                 }
             }
             members.isEmpty() -> StateBlock(
-                title = "No members cached",
-                detail = "Members are loaded from the server or host. Invite people to add them.",
-                actionLabel = "INVITE",
+                title = "هنوز عضوی ذخیره نشده",
+                detail = "اعضا از سرور یا میزبان بارگذاری می‌شوند. برای افزودن، دعوت کنید.",
+                actionLabel = "دعوت",
                 onAction = { onInvite(channelId) },
             )
             else -> LazyColumn(Modifier.weight(1f)) {
@@ -147,7 +147,7 @@ fun MembersScreen(
                             }
                             if (member.role != MemberRole.OWNER) {
                                 StButton(
-                                    "REMOVE",
+                                    "حذف",
                                     { viewModel.remove(channelId, member.deviceId.value) },
                                     style = StButtonStyle.Ghost,
                                     compact = true,
@@ -160,7 +160,7 @@ fun MembersScreen(
         }
 
         StButton(
-            "INVITE MEMBERS",
+            "دعوت اعضا",
             { onInvite(channelId) },
             Modifier
                 .fillMaxWidth()

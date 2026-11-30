@@ -86,17 +86,17 @@ class LocalNetworkViewModel @Inject constructor(
         viewModelScope.launch {
             connectionMonitor.confirmSwitchToLocal(host)
                 .onSuccess { _joined.value = true }
-                .onFailure { _error.value = it.message ?: "Connection failed" }
+                .onFailure { _error.value = it.message ?: "اتصال ناموفق" }
         }
     }
 
     fun joinByQrPayload(payload: String) {
         viewModelScope.launch {
             val parsed = QrPayload.parse(payload)
-                ?: return@launch run { _error.value = "Not a SecureTalk invite payload" }
+                ?: return@launch run { _error.value = "این محتوا دعوت واکی‌تاکی نیست" }
             channelManager.joinChannel(payload)
                 .onSuccess { _joined.value = true }
-                .onFailure { _error.value = it.message ?: "Join failed" }
+                .onFailure { _error.value = it.message ?: "ورود ناموفق" }
         }
     }
 
@@ -121,24 +121,24 @@ fun HostSetupScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        StTopBar(title = "Offline host")
+        StTopBar(title = "میزبان آفلاین")
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.teal) {
             Text(
-                "This device becomes the local host: it runs an embedded Ktor server on port " +
+                "این گوشی میزبان محلی می‌شود: یک سرور داخلی روی پورت " +
                     "53317, advertises `_securetalk._tcp` via NSD, relays opaque encrypted packets " +
-                    "and coordinates floor control. It CANNOT decrypt participants' audio.",
+                    "اجرا می‌کند و کف صحبت را هماهنگ می‌کند. هرگز نمی‌تواند صدای اعضا را رمزگشایی کند.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = t.greyText,
             )
         }
         Spacer(Modifier.height(14.dp))
         if (!running) {
-            StButton("START HOST", {
+            StButton("شروع میزبانی", {
                 viewModel.startHost()
                 onStartService()
             }, Modifier.padding(horizontal = 16.dp).fillMaxWidth())
         } else {
-            StButton("STOP HOST", {
+            StButton("توقف میزبانی", {
                 viewModel.stopHost()
                 onStopService()
             }, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = StButtonStyle.Danger)
@@ -148,18 +148,18 @@ fun HostSetupScreen(
             Modifier.padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StButton("HOTSPOT GUIDE", onGoHotspot, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
-            StButton("JOIN HOST", onGoJoin, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
+            StButton("راهنمای هات‌اسپات", onGoHotspot, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
+            StButton("ورود به میزبان", onGoJoin, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
         }
         Spacer(Modifier.height(14.dp))
         StCard(Modifier.padding(horizontal = 16.dp)) {
-            Text("WHAT THE HOST DOES", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+            Text("میزبان چه می‌کند", style = MaterialTheme.typography.labelLarge, color = t.greyText)
             Spacer(Modifier.height(4.dp))
             Text(
-                "• Routes ciphertext envelopes by recipient device ID\n" +
-                    "• Enforces the floor protocol (single speaker, 60 s lease, queue)\n" +
-                    "• Fans out binary media frames unchanged\n" +
-                    "• Holds no group keys — no media decryption possible",
+                "• پاکت‌های رمز را بر اساس شناسه دستگاه گیرنده مسیر می‌دهد\n" +
+                    "• پروتکل کف صحبت را اجرا می‌کند (یک گوینده، اجاره ۶۰ ثانیه، صف)\n" +
+                    "• فریم‌های صوتی را بدون تغییر پخش می‌کند\n" +
+                    "• هیچ کلید گروهی ندارد — رمزگشایی صدا ممکن نیست",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
@@ -183,30 +183,30 @@ fun HotspotGuideScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        StTopBar(title = "Hotspot setup", onBack = onBack)
+        StTopBar(title = "راه‌اندازی هات‌اسپات", onBack = onBack)
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.amber) {
             Text(
-                "SecureTalk cannot toggle your hotspot itself (Android does not allow it). " +
-                    "Follow these steps, then come back — peers discover the host automatically via NSD.",
+                "واکی‌تاکی نمی‌تواند هات‌اسپات را خودش روشن کند (اندروید اجازه نمی‌دهد). " +
+                    "این مراحل را انجام دهید و برگردید — بقیه به‌طور خودکار میزبان را با NSD می‌یابند.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Spacer(Modifier.height(12.dp))
         StCard(Modifier.padding(horizontal = 16.dp)) {
             Text("1.", style = MaterialTheme.typography.labelLarge, color = t.emerald)
-            Text("Open Android Settings → Network & internet → Hotspot & tethering (button below).", style = MaterialTheme.typography.bodyMedium)
+            Text("تنظیمات اندروید ← شبکه و اینترنت ← هات‌اسپات و اشتراک اتصال (دکمه پایین) را باز کنید.", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp))
             Text("2.", style = MaterialTheme.typography.labelLarge, color = t.emerald)
-            Text("Turn the Wi-Fi hotspot ON. Note the SSID and password.", style = MaterialTheme.typography.bodyMedium)
+            Text("هات‌اسپات وای‌فای را روشن کنید. نام (SSID) و رمز آن را یادداشت کنید.", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp))
             Text("3.", style = MaterialTheme.typography.labelLarge, color = t.emerald)
-            Text("Connect every other member's phone to that hotspot (keep this host device connected too).", style = MaterialTheme.typography.bodyMedium)
+            Text("گوشی بقیه اعضا را به همان هات‌اسپات وصل کنید (این گوشی میزبان هم وصل بماند).", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp))
             Text("4.", style = MaterialTheme.typography.labelLarge, color = t.emerald)
-            Text("Return here and run PROBE — devices advertising _securetalk._tcp appear within seconds.", style = MaterialTheme.typography.bodyMedium)
+            Text("به این صفحه برگردید و «جستجو» را بزنید — دستگاه‌ها ظرف چند ثانیه ظاهر می‌شوند.", style = MaterialTheme.typography.bodyMedium)
         }
         Spacer(Modifier.height(14.dp))
-        StButton("OPEN WIRELESS SETTINGS", {
+        StButton("باز کردن تنظیمات وایرلس", {
             val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS)
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
             runCatching { context.startActivity(intent) }
@@ -216,7 +216,7 @@ fun HotspotGuideScreen(
         if (hosts.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             StCard(Modifier.padding(horizontal = 16.dp), accent = t.teal) {
-                Text("DISCOVERED HOSTS", style = MaterialTheme.typography.labelLarge, color = t.teal)
+                Text("میزبان‌های یافت‌شده", style = MaterialTheme.typography.labelLarge, color = t.teal)
                 hosts.forEach {
                     Text("${it.hostName} — ${it.address}:${it.port}", color = t.teal)
                 }
@@ -245,9 +245,9 @@ fun LocalJoinScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        StTopBar(title = "Join offline network")
+        StTopBar(title = "ورود به شبکه آفلاین")
         Spacer(Modifier.height(4.dp))
-        StButton("SEARCH FOR HOSTS (NSD)", viewModel::probe, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = StButtonStyle.Ghost)
+        StButton("جستجوی میزبان‌ها (NSD)", viewModel::probe, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = StButtonStyle.Ghost)
         Spacer(Modifier.height(10.dp))
         hosts.forEach { host ->
             StCard(
@@ -265,11 +265,11 @@ fun LocalJoinScreen(
             StTextField(
                 value = payload,
                 onValueChange = { payload = it },
-                label = "Invite QR payload",
+                label = "محتوای QR دعوت",
             )
             Spacer(Modifier.height(10.dp))
             StButton(
-                "JOIN WITH PAYLOAD",
+                "ورود با محتوای کد",
                 { viewModel.joinByQrPayload(payload) },
                 enabled = payload.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
@@ -277,25 +277,25 @@ fun LocalJoinScreen(
         }
 
         Spacer(Modifier.height(12.dp))
-        StSectionLabel("MANUAL FALLBACK")
+        StSectionLabel("ورود دستی")
         StCard(Modifier.padding(horizontal = 16.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StTextField(
                     value = manualHost,
                     onValueChange = { manualHost = it },
-                    label = "Host IP",
+                    label = "آی‌پی میزبان",
                     modifier = Modifier.weight(2f),
                 )
                 StTextField(
                     value = manualPort,
                     onValueChange = { manualPort = it },
-                    label = "Port",
+                    label = "پورت",
                     modifier = Modifier.weight(1f),
                 )
             }
             Spacer(Modifier.height(10.dp))
             StButton(
-                "CONNECT MANUALLY",
+                "اتصال دستی",
                 {
                     val port = manualPort.toIntOrNull() ?: 53317
                     viewModel.connectTo(LocalHostInfo("manual", manualHost.trim(), port))

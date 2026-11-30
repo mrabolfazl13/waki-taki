@@ -24,14 +24,20 @@ class MainActivity : ComponentActivity() {
         handleInviteIntent()
         setContent {
             SecureTalkTheme {
-                // Wrap the app root in Surface so LocalContentColor resolves to
-                // onBackground (otherwise raw Text composable defaults to black).
-                androidx.compose.material3.Surface(
-                    modifier = androidx.compose.ui.Modifier.fillMaxSize(),
-                    color = androidx.compose.material3.MaterialTheme.colorScheme.background,
-                    contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
+                // Persian-first UI: full right-to-left layout for every screen.
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.ui.platform.LocalLayoutDirection provides
+                        androidx.compose.ui.unit.LayoutDirection.Rtl,
                 ) {
-                    SecureTalkApp()
+                    // Wrap the app root in Surface so LocalContentColor resolves to
+                    // onBackground (otherwise raw Text composable defaults to black).
+                    androidx.compose.material3.Surface(
+                        modifier = androidx.compose.ui.Modifier.fillMaxSize(),
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.background,
+                        contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
+                    ) {
+                        SecureTalkApp()
+                    }
                 }
             }
         }

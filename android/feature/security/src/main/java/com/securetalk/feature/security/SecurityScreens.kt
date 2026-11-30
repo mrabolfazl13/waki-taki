@@ -106,8 +106,8 @@ fun SecurityOverviewScreen(
             .verticalScroll(rememberScrollState()),
     ) {
         StTopBar(
-            title = "Security",
-            trailing = { StChip("E2E AES-256-GCM", accent = t.emerald) },
+            title = "امنیت",
+            trailing = { StChip("رمز سرتاسری AES-256-GCM", accent = t.emerald) },
         )
         Spacer(Modifier.height(4.dp))
         val o = overview
@@ -117,23 +117,23 @@ fun SecurityOverviewScreen(
             }
         } else {
             StCard(Modifier.padding(horizontal = 16.dp), accent = t.emerald) {
-                Text("DEVICE ID", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+                Text("شناسه دستگاه", style = MaterialTheme.typography.labelLarge, color = t.greyText)
                 Text(o.deviceId, style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(8.dp))
-                Text("X25519 IDENTITY FINGERPRINT", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+                Text("اثر انگشت هویت X25519", style = MaterialTheme.typography.labelLarge, color = t.greyText)
                 Text(o.identityFingerprint, style = MaterialTheme.typography.labelMedium, color = t.teal)
                 Spacer(Modifier.height(8.dp))
-                Text("ED25519 SIGNING FINGERPRINT", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+                Text("اثر انگشت امضای ED25519", style = MaterialTheme.typography.labelLarge, color = t.greyText)
                 Text(o.signingFingerprint, style = MaterialTheme.typography.labelMedium, color = t.teal)
             }
             Spacer(Modifier.height(10.dp))
             StCard(Modifier.padding(horizontal = 16.dp), accent = t.teal) {
-                Text("KEY STORAGE", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+                Text("نگهداری کلیدها", style = MaterialTheme.typography.labelLarge, color = t.greyText)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Private keys are sealed under the Android Keystore master key via Tink; " +
-                        "group media uses Signal sender keys with AES-256-GCM per packet " +
-                        "(AAD = epoch|sender|seq), sliding replay window 128.",
+                    "کلیدهای خصوصی با کلید اصلی Android Keystore و Tink مهر و موم می‌شوند؛ " +
+                        "صدای گروهی از کلیدهای فرستنده سیگنال با AES-256-GCM برای هر بسته استفاده می‌کند " +
+                        "(‎AAD = epoch|sender|seq) با پنجره ضد تکرار ۱۲۸تایی.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
@@ -142,9 +142,9 @@ fun SecurityOverviewScreen(
                 Text(it, color = t.emerald, modifier = Modifier.padding(horizontal = 16.dp))
                 Spacer(Modifier.height(8.dp))
             }
-            StButton("RESET PAIRWISE SESSIONS", viewModel::resetSessions, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = StButtonStyle.Ghost)
+            StButton("بازنشانی نشست‌های جفتی", viewModel::resetSessions, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = StButtonStyle.Ghost)
             Spacer(Modifier.height(8.dp))
-            StButton("VERIFY CONTACT KEYS", onVerifyKeys, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = StButtonStyle.Ghost)
+            StButton("تأیید کلیدهای طرف مقابل", onVerifyKeys, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = StButtonStyle.Ghost)
         }
         Spacer(Modifier.height(16.dp))
     }
@@ -163,27 +163,27 @@ fun KeyVerificationScreen(
             .padding(vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        StTopBar(title = "Verify keys")
+        StTopBar(title = "تأیید کلیدها")
         Spacer(Modifier.height(8.dp))
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.amber) {
             Text(
-                "Compare this device's fingerprint with the other member's, out-of-band " +
-                    "(in person or via a trusted channel). Matching fingerprints mean no MITM.",
+                "اثر انگشت این دستگاه را حضوری یا از کانال مطمئن با اثر انگشت گوشی مقابل " +
+                    "مقایسه کنید. برابر بودن اثر انگشت‌ها یعنی هیچ واسطه‌ای در راه نیست.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
         Spacer(Modifier.height(12.dp))
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.emerald) {
-            Text("THIS DEVICE", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+            Text("این دستگاه", style = MaterialTheme.typography.labelLarge, color = t.greyText)
             Text(
                 overview?.identityFingerprint ?: "...",
                 style = MaterialTheme.typography.titleMedium,
                 color = t.teal,
             )
             Spacer(Modifier.height(12.dp))
-            Text("REMOTE", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+            Text("گوشی مقابل", style = MaterialTheme.typography.labelLarge, color = t.greyText)
             Text(
-                remoteFingerprint.ifBlank { "select a member to verify" },
+                remoteFingerprint.ifBlank { "یک عضو را برای تأیید انتخاب کنید" },
                 style = MaterialTheme.typography.titleMedium,
             )
         }

@@ -104,11 +104,11 @@ fun ActiveChannelScreen(
             trailing = {
                 ConnectionBadge(
                     state = when (connection) {
-                        ConnectionState.ONLINE_CONNECTED -> "Good"
-                        ConnectionState.DEGRADED -> "Weak"
-                        ConnectionState.RECONNECTING -> "Reconnecting"
-                        ConnectionState.LOCAL_AVAILABLE -> "Local"
-                        ConnectionState.OFFLINE -> "Offline"
+                        ConnectionState.ONLINE_CONNECTED -> "خوب"
+                        ConnectionState.DEGRADED -> "ضعیف"
+                        ConnectionState.RECONNECTING -> "در حال اتصال"
+                        ConnectionState.LOCAL_AVAILABLE -> "محلی"
+                        ConnectionState.OFFLINE -> "آفلاین"
                     },
                     connected = connection == ConnectionState.ONLINE_CONNECTED || connection == ConnectionState.LOCAL_AVAILABLE,
                     degraded = connection == ConnectionState.DEGRADED || connection == ConnectionState.RECONNECTING,
@@ -127,11 +127,11 @@ fun ActiveChannelScreen(
         ) {
             val holderLabel = when (val fs = floorState) {
                 is FloorState.Speaking ->
-                    if (fs.isMine) "YOU ARE SPEAKING" else "SPEAKING · ${holderName(members, fs.holderDeviceId)}"
-                is FloorState.Queued -> "IN QUEUE (position ${fs.position})"
-                is FloorState.Requesting -> "REQUESTING FLOOR..."
-                is FloorState.Denied -> "DENIED · ${fs.reason}"
-                FloorState.Idle -> "FLOOR IDLE"
+                    if (fs.isMine) "شما در حال صحبت هستید" else "در حال صحبت · ${holderName(members, fs.holderDeviceId)}"
+                is FloorState.Queued -> "در صف صحبت (نوبت ${fs.position})"
+                is FloorState.Requesting -> "درخواست کف صحبت..."
+                is FloorState.Denied -> "رد شد · ${fs.reason}"
+                FloorState.Idle -> "کف صحبت آزاد است"
             }
             Text(
                 holderLabel,
@@ -146,7 +146,7 @@ fun ActiveChannelScreen(
             Spacer(Modifier.height(10.dp))
             val currentHolder = (floorState as? FloorState.Speaking)?.holderDeviceId
             StAvatar(
-                name = if (isSpeaking) "YOU" else currentHolder?.let { holderName(members, it) } ?: "—",
+                name = if (isSpeaking) "من" else currentHolder?.let { holderName(members, it) } ?: "—",
                 speaking = isSpeaking,
                 size = 56.dp,
             )
@@ -196,7 +196,7 @@ fun ActiveChannelScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(it, color = t.txRed, style = MaterialTheme.typography.bodyMedium)
-                TextButton(onClick = viewModel::clearError) { Text("DISMISS") }
+                TextButton(onClick = viewModel::clearError) { Text("بی‌خیال") }
             }
         }
 
@@ -237,9 +237,9 @@ fun ActiveChannelScreen(
                 .padding(horizontal = 24.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StButton("ROTATE KEYS", viewModel::rotateEpoch, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
-            StButton("INFO", { onOpenSettings(channelId) }, Modifier.weight(0.6f), style = StButtonStyle.Ghost, compact = true)
-            StButton("LEAVE", {
+            StButton("چرخش کلیدها", viewModel::rotateEpoch, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
+            StButton("اطلاعات", { onOpenSettings(channelId) }, Modifier.weight(0.6f), style = StButtonStyle.Ghost, compact = true)
+            StButton("ترک کانال", {
                 viewModel.leave()
                 onLeave()
             }, Modifier.weight(0.8f), style = StButtonStyle.Danger, compact = true)
@@ -264,19 +264,19 @@ fun ChannelSettingsScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        StTopBar(title = "Channel info", onBack = null)
+        StTopBar(title = "اطلاعات کانال", onBack = null)
         StCard(Modifier.padding(horizontal = 16.dp)) {
-            Text("CHANNEL", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+            Text("کانال", style = MaterialTheme.typography.labelLarge, color = t.greyText)
             Text(channelId, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(8.dp))
-            Text("${members.size} member(s) — max 20 per channel", style = MaterialTheme.typography.bodyMedium)
+            Text("${members.size} عضو — حداکثر ۲۰ عضو در هر کانال", style = MaterialTheme.typography.bodyMedium)
         }
-        StButton("INVITE MEMBERS", { onInvite(channelId) }, Modifier.padding(horizontal = 16.dp))
+        StButton("دعوت اعضا", { onInvite(channelId) }, Modifier.padding(horizontal = 16.dp))
         StCard(Modifier.padding(horizontal = 16.dp)) {
-            Text("KEY ROTATION", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+            Text("چرخش کلیدها", style = MaterialTheme.typography.labelLarge, color = t.greyText)
             Text(
-                "Key rotation creates a new sender key epoch: all senders re-distribute their " +
-                    "keys pairwise-encrypted. Membership changes should trigger rotation.",
+                "چرخش کلید، دوره جدیدی از کلید فرستنده می‌سازد: همه فرستنده‌ها کلیدهای خود را " +
+                    "به‌صورت جفتی-رمزنگاری‌شده دوباره پخش می‌کنند. تغییر اعضا باید چرخش را فعال کند.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

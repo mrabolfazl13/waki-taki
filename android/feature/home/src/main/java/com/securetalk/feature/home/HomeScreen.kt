@@ -116,11 +116,11 @@ fun HomeScreen(
     val online = connection == ConnectionState.ONLINE_CONNECTED || connection == ConnectionState.LOCAL_AVAILABLE
     val degraded = connection == ConnectionState.DEGRADED || connection == ConnectionState.RECONNECTING
     val connectionLabel = when (connection) {
-        ConnectionState.ONLINE_CONNECTED -> "Online"
-        ConnectionState.DEGRADED -> "Degraded"
-        ConnectionState.RECONNECTING -> "Reconnecting"
-        ConnectionState.LOCAL_AVAILABLE -> "Local mode"
-        ConnectionState.OFFLINE -> "Offline"
+        ConnectionState.ONLINE_CONNECTED -> "متصل"
+        ConnectionState.DEGRADED -> "ضعیف"
+        ConnectionState.RECONNECTING -> "در حال اتصال"
+        ConnectionState.LOCAL_AVAILABLE -> "حالت محلی"
+        ConnectionState.OFFLINE -> "آفلاین"
     }
     val activeChannel = channels.firstOrNull()
 
@@ -137,8 +137,8 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("COMMAND CENTER", style = MaterialTheme.typography.labelSmall, color = t.greyText)
-                Text("SecureTalk", style = MaterialTheme.typography.titleLarge)
+                Text("مرکز فرماندهی", style = MaterialTheme.typography.labelSmall, color = t.greyText)
+                Text("واکی‌تاکی", style = MaterialTheme.typography.titleLarge)
             }
             ConnectionBadge(state = connectionLabel, connected = online, degraded = degraded)
         }
@@ -150,12 +150,12 @@ fun HomeScreen(
                     Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                     accent = t.amber,
                 ) {
-                    Text("CONNECTION LOST", style = MaterialTheme.typography.labelLarge, color = t.amber)
+                    Text("اتصال قطع شد", style = MaterialTheme.typography.labelLarge, color = t.amber)
                     Text(d.reason, style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        StButton("SWITCH TO LOCAL", viewModel::confirmSwitchToLocal, compact = true)
-                        StButton("STAY OFFLINE", viewModel::stayOnline, compact = true, style = com.securetalk.core.design.StButtonStyle.Ghost)
+                        StButton("رفتن به حالت محلی", viewModel::confirmSwitchToLocal, compact = true)
+                        StButton("ماندن آنلاین", viewModel::stayOnline, compact = true, style = com.securetalk.core.design.StButtonStyle.Ghost)
                     }
                 }
             }
@@ -168,14 +168,14 @@ fun HomeScreen(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("END-TO-END ENCRYPTED", style = MaterialTheme.typography.labelLarge, color = t.emerald)
+                    Text("رمزنگاری سرتاسری فعال", style = MaterialTheme.typography.labelLarge, color = t.emerald)
                     Text(
-                        "Sender-key group encryption · relays carry opaque packets only",
+                        "رمزنگاری گروهی با کلید فرستنده؛ بازپخش‌کننده‌ها فقط بسته‌های رمز و نامفهوم می‌بینند",
                         style = MaterialTheme.typography.bodyMedium,
                         color = t.greyText,
                     )
                 }
-                StChip(if (online) "SECURE LINK" else "NO LINK", accent = if (online) t.emerald else t.txRed)
+                StChip(if (online) "اتصال امن" else "بدون اتصال", accent = if (online) t.emerald else t.txRed)
             }
         }
 
@@ -189,7 +189,7 @@ fun HomeScreen(
             ) {
                 Text(activeChannel.name, style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(4.dp))
-                StChip("${activeChannel.memberCount} MEMBERS · EPOCH ${activeChannel.epoch}" + if (activeChannel.isLocal) " · LOCAL" else "")
+                StChip("${activeChannel.memberCount} عضو · دوره ${activeChannel.epoch}" + if (activeChannel.isLocal) " · محلی" else "")
                 Spacer(Modifier.height(14.dp))
                 PttButton(
                     isSpeaking = false,
@@ -203,23 +203,23 @@ fun HomeScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "Open the channel to hold the floor",
+                    "برای گرفتن کف صحبت، کانال را باز کنید",
                     style = MaterialTheme.typography.labelSmall,
                     color = t.greyText,
                 )
             }
         } else {
             StateBlock(
-                title = "No channels yet",
-                detail = "Create a channel or join one with an invite code to start talking.",
-                actionLabel = "BROWSE CHANNELS",
+                title = "هنوز کانالی ندارید",
+                detail = "یک کانال بسازید یا با کد دعوت وارد شوید تا صحبت را شروع کنید.",
+                actionLabel = "مشاهده کانال‌ها",
                 onAction = onGoChannels,
             )
         }
 
         // ---- quick channels ----------------------------------------------------
         if (channels.size > 1) {
-            StSectionLabel("QUICK ACCESS")
+            StSectionLabel("دسترسی سریع")
             LazyRow(
                 Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -249,9 +249,9 @@ fun HomeScreen(
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StButton("CHANNELS", onGoChannels, Modifier.weight(1f), style = com.securetalk.core.design.StButtonStyle.Ghost, compact = true)
-            StButton("OFFLINE", onGoLocalNetwork, Modifier.weight(1f), style = com.securetalk.core.design.StButtonStyle.Ghost, compact = true)
-            StButton("SETTINGS", onGoSettings, Modifier.weight(1f), style = com.securetalk.core.design.StButtonStyle.Ghost, compact = true)
+            StButton("کانال‌ها", onGoChannels, Modifier.weight(1f), style = com.securetalk.core.design.StButtonStyle.Ghost, compact = true)
+            StButton("آفلاین", onGoLocalNetwork, Modifier.weight(1f), style = com.securetalk.core.design.StButtonStyle.Ghost, compact = true)
+            StButton("تنظیمات", onGoSettings, Modifier.weight(1f), style = com.securetalk.core.design.StButtonStyle.Ghost, compact = true)
         }
         Spacer(Modifier.height(24.dp))
     }

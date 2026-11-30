@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>واکی‌تاکی — طراحی UI فارسی</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+<style>
+  :root{
+    --bg:#0B0F17; --panel:#121826; --panel2:#0E1420; --line:#1E2A3E;
+    --txt:#E8EEF7; --mut:#8B99B0;
+    --emerald:#2EE6A8; --lime:#C6F655; --teal:#26C6DA; --red:#FF5470; --amber:#FFB300;
+    --r:16px;
+  }
+  *{box-sizing:border-box; margin:0; padding:0}
+  body{
+    background:var(--bg); color:var(--txt);
+    font-family:'Vazirmatn', system-ui, sans-serif;
+    padding:40px 24px 80px;
+  }
+  .wrap{max-width:1200px; margin:0 auto}
+  h1{font-size:34px; font-weight:800; letter-spacing:-.5px}
+  .sub{color:var(--mut); margin:8px 0 36px; font-size:15px; line-height:1.8}
+  .hero-badge{display:inline-flex; align-items:center; gap:8px; background:rgba(46,230,168,.08);
+    border:1px solid rgba(46,230,168,.25); color:var(--emerald); font-size:12px; font-weight:700;
+    padding:6px 14px; border-radius:100px; margin-bottom:18px}
+  .hero-badge::before{content:''; width:7px; height:7px; border-radius:50%; background:var(--emerald);
+    box-shadow:0 0 0 4px rgba(46,230,168,.15)}
+  .row{display:grid; grid-template-columns:repeat(3, 1fr); gap:28px}
+  .phone{
+    background:var(--panel2); border:1px solid var(--line); border-radius:36px;
+    padding:14px 12px; width:100%; max-width:360px; margin:0 auto;
+    box-shadow:0 30px 60px -20px rgba(0,0,0,.55);
+  }
+  .screen{background:var(--bg); border-radius:26px; overflow:hidden; min-height:720px;
+    display:flex; flex-direction:column; position:relative}
+  .cap{margin-top:16px; text-align:center}
+  .cap b{display:block; font-size:15px; font-weight:700}
+  .cap span{color:var(--mut); font-size:12.5px; line-height:1.8}
+  /* status bar */
+  .sbar{display:flex; justify-content:space-between; align-items:center; padding:10px 18px 4px;
+    font-size:11px; color:var(--mut)}
+  .sbar .l{display:flex; gap:5px; align-items:center}
+  /* top bar */
+  .tbar{display:flex; align-items:center; justify-content:space-between; padding:14px 18px 10px}
+  .tbar h2{font-size:19px; font-weight:800}
+  .icobtn{width:38px; height:38px; border-radius:12px; background:var(--panel); border:1px solid var(--line);
+    display:flex; align-items:center; justify-content:center; color:var(--mut); font-size:16px}
+  .body{padding:6px 16px 0; flex:1; display:flex; flex-direction:column; gap:12px}
+  /* cards */
+  .card{background:var(--panel); border:1px solid var(--line); border-radius:var(--r); padding:16px}
+  .card.edge{position:relative; padding-right:19px; overflow:hidden}
+  .card.edge::before{content:''; position:absolute; right:0; top:0; bottom:0; width:3.5px; border-radius:0 4px 4px 0}
+  .e-lime::before{background:var(--lime)} .e-em::before{background:var(--emerald)} .e-teal::before{background:var(--teal)}
+  .lbl{font-size:10.5px; font-weight:800; letter-spacing:.5px; color:var(--mut); margin-bottom:8px}
+  .lbl.g{color:var(--emerald)} .lbl.l{color:var(--lime)} .lbl.t{color:var(--teal)}
+  .big{font-size:17px; font-weight:800; line-height:1.5}
+  .mut{color:var(--mut); font-size:12.5px; line-height:1.9}
+  .rowline{display:flex; align-items:center; justify-content:space-between}
+  /* status strip */
+  .strip{display:flex; gap:8px}
+  .chip{flex:1; background:var(--panel); border:1px solid var(--line); border-radius:13px; padding:10px 12px}
+  .chip .v{font-size:14.5px; font-weight:800}
+  .chip .k{font-size:10px; color:var(--mut); margin-top:3px}
+  .dot{display:inline-block; width:7px; height:7px; border-radius:50%; margin-left:5px}
+  .d-g{background:var(--emerald); box-shadow:0 0 0 3px rgba(46,230,168,.18)}
+  .d-y{background:var(--amber); box-shadow:0 0 0 3px rgba(255,179,0,.18)}
+  /* avatar */
+  .av{width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+    font-weight:800; font-size:14px; color:#0B0F17; flex-shrink:0}
+  .a1{background:var(--emerald)} .a2{background:var(--teal)} .a3{background:var(--amber)} .a4{background:var(--lime)} .a5{background:#FF8A65}
+  .speaking{outline:2.5px solid var(--emerald); outline-offset:2px}
+  .avrow{display:flex; gap:-6px}
+  .avrow .av{width:36px; height:36px; font-size:12.5px; border:2.5px solid var(--bg); margin-left:-8px}
+  .avrow .av:first-child{margin-left:0}
+  /* channel list item */
+  .ch{display:flex; align-items:center; gap:12px; background:var(--panel); border:1px solid var(--line);
+    border-radius:var(--r); padding:13px 14px}
+  .ch .info{flex:1}
+  .ch .nm{font-weight:700; font-size:14.5px}
+  .ch .st{font-size:11px; color:var(--mut); margin-top:3px}
+  .tag{font-size:9.5px; font-weight:800; padding:4px 9px; border-radius:8px}
+  .tag-g{background:rgba(46,230,168,.1); color:var(--emerald)}
+  .tag-l{background:rgba(198,246,85,.1); color:var(--lime)}
+  .tag-r{background:rgba(255,84,112,.1); color:var(--red)}
+  /* PTT button */
+  .pttwrap{display:flex; flex-direction:column; align-items:center; padding:18px 0 10px; gap:14px}
+  .ptt{
+    width:118px; height:118px; border-radius:50%;
+    background:radial-gradient(circle at 35% 30%, #1A2334, #0E1524 70%);
+    border:2px solid var(--line);
+    display:flex; align-items:center; justify-content:center; position:relative;
+    box-shadow:0 0 0 1px rgba(198,246,85,.08), 0 18px 40px -12px rgba(0,0,0,.6), inset 0 1px 0 rgba(255,255,255,.05);
+  }
+  .ptt.on{
+    border-color:var(--lime);
+    box-shadow:0 0 0 5px rgba(198,246,85,.13), 0 0 34px rgba(198,246,85,.35), inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  .ptt .mic{font-size:34px}
+  .ptt .core{width:74px; height:74px; border-radius:50%; display:flex; align-items:center; justify-content:center}
+  .ptt.on .core{background:rgba(198,246,85,.1)}
+  .state{font-size:11px; font-weight:800; letter-spacing:1px}
+  .state.on{color:var(--lime)} .state.idle{color:var(--mut)}
+  .wave{display:flex; gap:3px; align-items:center; height:22px}
+  .wave i{width:3.5px; border-radius:3px; background:var(--lime); height:8px}
+  .wave i:nth-child(2){height:16px} .wave i:nth-child(3){height:22px}
+  .wave i:nth-child(4){height:14px} .wave i:nth-child(5){height:7px}
+  .wave.idle i{background:var(--line); height:5px}
+  .wave.idle i:nth-child(2),.wave.idle i:nth-child(3){height:5px}
+  .wave.idle i:nth-child(4),.wave.idle i:nth-child(5){height:5px}
+  /* floor speaker banner */
+  .speaker{display:flex; align-items:center; gap:12px; background:linear-gradient(135deg, rgba(198,246,85,.12), rgba(198,246,85,.03));
+    border:1px solid rgba(198,246,85,.35); border-radius:var(--r); padding:14px 16px}
+  .speaker .who{font-weight:800; font-size:15px}
+  .live{font-size:10px; font-weight:800; color:var(--lime); letter-spacing:1px;
+    animation:pulse 1.4s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+  /* members */
+  .mrow{display:flex; align-items:center; gap:11px; padding:10px 2px; border-bottom:1px solid var(--line)}
+  .mrow:last-child{border-bottom:none}
+  .mrow .info{flex:1} .mrow .nm{font-size:13.5px; font-weight:600}
+  .mrow .st{font-size:11px; margin-top:2px}
+  .st-on{color:var(--emerald)} .st-off{color:var(--mut)}
+  /* auth */
+  .field{background:var(--panel); border:1px solid var(--line); border-radius:13px; padding:14px 16px; font-size:13.5px; color:var(--mut)}
+  .field.focus{border-color:var(--emerald); color:var(--txt); box-shadow:0 0 0 3px rgba(46,230,168,.12)}
+  .btn{border-radius:14px; padding:15px; text-align:center; font-weight:800; font-size:14.5px}
+  .btn-p{background:var(--emerald); color:#06251A}
+  .btn-g{border:1px solid var(--line); color:var(--mut); font-size:12.5px}
+  .brand{text-align:center; padding:34px 0 8px}
+  .ring{width:92px; height:92px; margin:0 auto 18px; border-radius:50%;
+    background:conic-gradient(from 200deg, var(--lime), var(--emerald) 55%, transparent 60%);
+    -webkit-mask:radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px));
+    mask:radial-gradient(farthest-side, transparent calc(100% - 7px), #000 calc(100% - 6px))}
+  .brand h3{font-size:23px; font-weight:800}
+  .brand p{color:var(--mut); font-size:13px; margin-top:6px}
+  /* bottom nav */
+  .nav{display:flex; justify-content:space-around; padding:12px 8px 18px; border-top:1px solid var(--line); background:var(--panel2)}
+  .nav .it{display:flex; flex-direction:column; align-items:center; gap:4px; font-size:10px; color:var(--mut)}
+  .nav .it.on{color:var(--emerald)}
+  .nav .it i{font-size:18px; font-style:normal}
+  /* crypto hero */
+  .crypto{display:flex; align-items:center; gap:14px}
+  .lock{width:46px; height:46px; border-radius:14px; background:rgba(46,230,168,.1);
+    display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0}
+  /* qr */
+  .qr{width:120px; height:120px; margin:0 auto; border-radius:14px; background:
+    repeating-conic-gradient(#0B0F17 0% 25%, #E8EEF7 0% 50%) 0 0/22px 22px; border:6px solid #fff}
+  /* typography samples */
+  .type{display:flex; flex-direction:column; gap:10px}
+  .trow{display:flex; align-items:baseline; gap:14px; border-bottom:1px dashed var(--line); padding-bottom:9px}
+  .trow:last-child{border:none}
+  .tname{width:110px; color:var(--mut); font-size:11.5px; flex-shrink:0}
+  .palette{display:grid; grid-template-columns:repeat(6,1fr); gap:10px}
+  .pal{border-radius:12px; height:58px; display:flex; align-items:flex-end; padding:7px 9px; font-size:9.5px; font-weight:800}
+  .guide{margin-top:64px; background:var(--panel); border:1px solid var(--line); border-radius:24px; padding:32px}
+  .guide h2{font-size:22px; font-weight:800; margin-bottom:20px}
+  .gcols{display:grid; grid-template-columns:1fr 1fr; gap:36px}
+  @media(max-width:980px){ .row{grid-template-columns:1fr} .gcols{grid-template-columns:1fr} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero-badge">طراحی پیشنهادی — نسخه ۲</div>
+  <h1>واکی‌تاکی — رابط کاربری فارسی</h1>
+  <p class="sub">طراحی «مرکز فرماندهی» با فونت وزیرمتن، راست‌چین کامل، پالت زمردی/لیمویی روی پس‌زمینه سرمه‌ای تیره. همه اجزا از توکن‌های سیستم طراحی می‌آیند؛ انیمیشن فقط در حالت فعال (پخش/فشرده‌سازی) و سبک.</p>
+
+  <div class="row">
+    <!-- ============ صفحه ۱: خانه (مرکز فرماندهی) ============ -->
+    <div>
+      <div class="phone"><div class="screen">
+        <div class="sbar"><span>۱۴:۳۰</span><div class="l"><span>▮▮▮</span><span>۵G</span><span>۹۵٪</span></div></div>
+        <div class="tbar">
+          <div class="rowline">
+            <h2>مرکز فرماندهی</h2>
+            <span class="mut" style="font-size:11px">حسین</span>
+          </div>
+          <div class="icobtn">⚙</div>
+        </div>
+        <div class="body">
+          <div class="strip">
+            <div class="chip"><div class="v"><span class="dot d-g"></span>متصل</div><div class="k">سرور اینترنتی</div></div>
+            <div class="chip"><div class="v">۲/۸</div><div class="k">آنلاین در کانال</div></div>
+            <div class="chip"><div class="v" style="color:var(--emerald)">سالم</div><div class="k">رمزنگاری</div></div>
+          </div>
+
+          <div class="card edge e-em crypto">
+            <div class="lock">🔒</div>
+            <div style="flex:1">
+              <div class="lbl g">رمزنگاری سرتاسری فعال</div>
+              <div class="mut">کلیدهای فرستنده سیگنال — سرور هرگز به صدا دسترسی ندارد</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="rowline" style="margin-bottom:12px">
+              <div class="lbl" style="margin:0">کانال‌های من</div>
+              <span style="font-size:11px; color:var(--lime); font-weight:800">+ جدید</span>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:9px">
+              <div class="ch" style="background:var(--panel2)">
+                <div class="av a1 speaking">ت</div>
+                <div class="info"><div class="nm">تیم عملیات</div><div class="st">۲ صحبت — <span style="color:var(--lime)">در حال پخش</span></div></div>
+                <span class="tag tag-l">ورود</span>
+              </div>
+              <div class="ch">
+                <div class="av a2">خ</div>
+                <div class="info"><div class="nm">خانواده</div><div class="st">۵ عضو — همه آفلاین</div></div>
+                <span class="tag tag-g">آرام</span>
+              </div>
+              <div class="ch">
+                <div class="av a3">پ</div>
+                <div class="info"><div class="nm">پروژه ساختمان</div><div class="st">۳ عضو — ۱ آنلاین</div></div>
+                <span class="tag tag-g">آرام</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-top:auto; margin-bottom:14px">
+            <div class="lbl l">دسترسی سریع</div>
+            <div class="avrow">
+              <div class="av a1">ت</div><div class="av a2">خ</div><div class="av a3">پ</div><div class="av a4">م</div><div class="av a5">س</div>
+              <div class="av" style="background:var(--panel); color:var(--mut); border:1px solid var(--line)">…</div>
+            </div>
+          </div>
+        </div>
+        <div class="nav">
+          <div class="it on"><i>◈</i>خانه</div>
+          <div class="it"><i>⬡</i>کانال‌ها</div>
+          <div class="it"><i>☰</i>افراد</div>
+          <div class="it"><i>⚙</i>تنظیمات</div>
+        </div>
+      </div></div>
+      <div class="cap"><b>صفحه خانه — مرکز فرماندهی</b><span>وضعیت اتصال، رمزنگاری و کانال‌ها در یک نگاه؛ هیچ دکمه Material پیش‌فرض.</span></div>
+    </div>
+
+    <!-- ============ صفحه ۲: کانال فعال + PTT ============ -->
+    <div>
+      <div class="phone"><div class="screen">
+        <div class="sbar"><span>۱۴:۳۲</span><div class="l"><span>▮▮▮</span><span>۵G</span><span>۹۵٪</span></div></div>
+        <div class="tbar">
+          <div class="icobtn">‹</div>
+          <div style="text-align:center">
+            <h2 style="font-size:17px">تیم عملیات</h2>
+            <div class="mut" style="font-size:10.5px">۸ عضو — وضعیت کف: آزاد</div>
+          </div>
+          <div class="icobtn">☰</div>
+        </div>
+        <div class="body">
+          <div class="speaker">
+            <div class="av a2 speaking">م</div>
+            <div style="flex:1">
+              <div class="who">مریم در حال صحبت</div>
+              <div class="mut" style="font-size:11px">کد صوتی: Opus — رمزنگاری سالم</div>
+            </div>
+            <div class="wave"><i></i><i></i><i></i><i></i><i></i></div>
+          </div>
+
+          <div class="card edge e-teal" style="padding:12px 15px">
+            <div class="rowline">
+              <div class="lbl t" style="margin:0">مسیر ارسال</div>
+              <span class="mut" style="font-size:11px">اینترنت — سرور wakitaki</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="rowline" style="margin-bottom:8px">
+              <div class="lbl" style="margin:0">در این کانال</div>
+              <span style="font-size:10.5px; color:var(--lime); font-weight:800">۲ آنلاین</span>
+            </div>
+            <div class="mrow"><div class="av a2 speaking" style="width:34px;height:34px;font-size:12px">م</div>
+              <div class="info"><div class="nm">مریم</div><div class="st st-on">در حال صحبت</div></div><span class="tag tag-g">مدیر</span></div>
+            <div class="mrow"><div class="av a1" style="width:34px;height:34px;font-size:12px">ح</div>
+              <div class="info"><div class="nm">حسین (من)</div><div class="st st-on">آنلاین</div></div><span class="tag tag-l">راهبر</span></div>
+            <div class="mrow"><div class="av a3" style="width:34px;height:34px;font-size:12px">ع</div>
+              <div class="info"><div class="nm">علی</div><div class="st st-off">آفلاین</div></div></div>
+          </div>
+
+          <div class="pttwrap" style="margin-top:auto">
+            <div class="state idle">برای صحبت، نگه دارید</div>
+            <div class="ptt"><div class="core"><span class="mic">🎙</span></div></div>
+            <div class="wave idle"><i></i><i></i><i></i><i></i><i></i></div>
+            <div style="margin-bottom:12px" class="mut" style="font-size:10px">حالت قفل: مجاز — صف کف: ۰</div>
+          </div>
+        </div>
+        <div class="nav">
+          <div class="it"><i>◈</i>خانه</div>
+          <div class="it on"><i>⬡</i>کانال</div>
+          <div class="it"><i>☰</i>افراد</div>
+          <div class="it"><i>⚙</i>تنظیمات</div>
+        </div>
+      </div></div>
+      <div class="cap"><b>کانال فعال — حالت انتظار</b><span>دکمه صحبت دایره‌ای؛ هنگام فشردن، حلقه لیمویی + موج زنده فعال می‌شود.</span></div>
+    </div>
+
+    <!-- ============ صفحه ۳: ورود / ثبت‌نام ============ -->
+    <div>
+      <div class="phone"><div class="screen">
+        <div class="sbar"><span>۱۴:۱۰</span><div class="l"><span>▮▮▮</span><span>۵G</span><span>۸۸٪</span></div></div>
+        <div class="body" style="padding-top:0">
+          <div class="brand">
+            <div class="ring"></div>
+            <h3>واکی‌تاکی</h3>
+            <p>گفتگوی فشاری رمزنگاری‌شده برای تیم‌ها</p>
+          </div>
+
+          <div class="card edge e-em" style="margin-top:10px">
+            <div class="lbl g">کد دعوت یک‌بارمصرف</div>
+            <div class="mut">هر کد فقط یک عضو را وارد می‌کند و ۷۲ ساعت اعتبار دارد</div>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:10px; margin-top:14px">
+            <div class="field">نام کاربری</div>
+            <div class="field focus">رمز عبور ••••••••••</div>
+            <div class="field">کد دعوت (اختیاری)</div>
+            <div class="btn btn-p">ورود به واکی‌تاکی</div>
+            <div class="btn btn-g">حساب ندارید؟ ثبت‌نام</div>
+          </div>
+
+          <div class="card" style="margin-top:14px">
+            <div class="rowline">
+              <div class="lbl" style="margin:0">حالت اتصال</div>
+              <span class="mut" style="font-size:11px">قابل تغییر بعداً</span>
+            </div>
+            <div class="strip" style="margin-top:11px">
+              <div class="chip" style="border-color:rgba(46,230,168,.4)"><div class="v" style="color:var(--emerald)">اینترنت</div><div class="k">سرور اصلی</div></div>
+              <div class="chip"><div class="v">آفلاین</div><div class="k">شبکه محلی</div></div>
+            </div>
+          </div>
+        </div>
+        <div style="padding:14px 18px 20px; text-align:center">
+          <span class="mut" style="font-size:10.5px">با ورود، کلیدهای شما فقط روی این دستگاه می‌ماند</span>
+        </div>
+      </div></div>
+      <div class="cap"><b>ورود — برندینگ و کد دعوت</b><span>حلقه متحرک برند، فیلدهای متمرکز با هاله زمردی، انتخاب حالت اتصال.</span></div>
+    </div>
+  </div>
+
+  <!-- ============ راهنمای سیستم طراحی ============ -->
+  <div class="guide">
+    <h2>سیستم طراحی در یک نگاه</h2>
+    <div class="gcols">
+      <div>
+        <div class="lbl" style="margin-bottom:14px">پالت رنگ (توکن‌ها)</div>
+        <div class="palette">
+          <div class="pal" style="background:#2EE6A8; color:#06251A">زمردی</div>
+          <div class="pal" style="background:#C6F655; color:#232A05">لیمویی</div>
+          <div class="pal" style="background:#26C6DA; color:#042A2E">فیروزه‌ای</div>
+          <div class="pal" style="background:#FF5470; color:#2A0710">اخطاری</div>
+          <div class="pal" style="background:#FFB300; color:#2A1D00">هشدار</div>
+          <div class="pal" style="background:#121826; color:#8B99B0; border:1px solid #1E2A3E">سطح</div>
+        </div>
+        <div class="lbl" style="margin:22px 0 12px">تایپوگرافی — وزیرمتن</div>
+        <div class="type">
+          <div class="trow"><span class="tname">عنوان بزرگ</span><span style="font-size:22px; font-weight:800">مرکز فرماندهی</span></div>
+          <div class="trow"><span class="tname">عنوان کارت</span><span style="font-size:16px; font-weight:700">تیم عملیات</span></div>
+          <div class="trow"><span class="tname">متن بدنه</span><span style="font-size:14px">رمزنگاری سرتاسری فعال است</span></div>
+          <div class="trow"><span class="tname">برچسب</span><span style="font-size:10.5px; font-weight:800; letter-spacing:.5px; color:var(--mut)">وضعیت اتصال — آنلاین</span></div>
+        </div>
+      </div>
+      <div>
+        <div class="lbl" style="margin-bottom:14px">قواعد تعامل</div>
+        <div class="mut" style="line-height:2.2">
+          ◆ همه اجزا RTL و با فونت وزیرمتن؛ اعداد فارسی در UI<br>
+          ◆ فقط دو رنگ کنش: زمردی (امن/مثبت) و لیمویی (صحبت/اکشن)<br>
+          ◆ دکمه صحبت: فشردن‌ونگه‌داشتن، حلقه نورانی هنگام ON AIR<br>
+          ◆ انیمیشن فقط در حالت فعال: پالس صحبت‌کننده، موج صوتی، هاله دکمه<br>
+          ◆ هیچ blur یا سایه سنگین — مناسب گوشی‌های ضعیف<br>
+          ◆ حالت روشن کامل با همان توکن‌ها (معکوس سطح‌ها)<br>
+          ◆ لیست‌ها همیشه Lazy — هیچ رندر غیرضروری<br>
+          ◆ لایه UI کاملاً جدا از منطق رمزنگاری/PTT/WebSocket
+        </div>
+        <div class="lbl" style="margin:22px 0 12px">مؤلفه‌ها</div>
+        <div style="display:flex; gap:9px; flex-wrap:wrap">
+          <span class="tag tag-g">StCard</span><span class="tag tag-g">StButton</span><span class="tag tag-g">StAvatar</span>
+          <span class="tag tag-l">PttButton</span><span class="tag tag-l">StWaveform</span><span class="tag tag-l">StSwitch</span>
+          <span class="tag tag-r">OfflineBanner</span><span class="tag tag-g">ConnectionBadge</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

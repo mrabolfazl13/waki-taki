@@ -100,7 +100,7 @@ fun DiagnosticsScreen(
             .verticalScroll(rememberScrollState()),
     ) {
         StTopBar(
-            title = "Diagnostics",
+            title = "عیب‌یابی",
             trailing = {
                 StChip(
                     state.name.lowercase(),
@@ -111,25 +111,25 @@ fun DiagnosticsScreen(
         Spacer(Modifier.height(4.dp))
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.teal) {
             Column(Modifier.padding(16.dp)) {
-                Text("PERFORMANCE TARGETS (spec §9)", style = MaterialTheme.typography.labelLarge)
+                Text("اهداف کارایی (بند ۹)", style = MaterialTheme.typography.labelLarge)
                 Text(
-                    "Local p95 latency ≤ 250 ms · Internet ≤ 500 ms · PTT grant ≤ 300 ms.\n" +
-                        "Measured values are recorded in docs/TEST_RESULTS.md; on-device " +
-                        "measurement is pending (no toolchain locally — NOT VERIFIED).",
+                    "تأخیر محلی p95 ‏≤ ۲۵۰ms · اینترنت ≤ ۵۰۰ms · گرفتن کف صحبت ≤ ۳۰۰ms.\n" +
+                        "مقادیر اندازه‌گیری‌شده در docs/TEST_RESULTS.md ثبت می‌شود؛ اندازه‌گیری " +
+                        "روی گوشی هنوز انجام نشده (تأییدنشده).",
                     style = MaterialTheme.typography.bodyMedium,
                     color = StColors.GreyText,
                 )
             }
         }
         Spacer(Modifier.height(12.dp))
-        StButton("PROBE LOCAL HOSTS (NSD)", viewModel::probeLocalHosts, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = com.securetalk.core.design.StButtonStyle.Ghost)
+        StButton("جستجوی میزبان محلی (NSD)", viewModel::probeLocalHosts, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = com.securetalk.core.design.StButtonStyle.Ghost)
         Spacer(Modifier.height(12.dp))
         StCard(Modifier.padding(horizontal = 16.dp)) {
-            Text("EVENT LOG", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+            Text("گزارش رویدادها", style = MaterialTheme.typography.labelLarge, color = t.greyText)
             Spacer(Modifier.height(8.dp))
             if (log.isEmpty()) {
                 Text(
-                    "No transitions recorded yet. Connection events appear here as the network changes (§8).",
+                    "هنوز رویدادی ثبت نشده. تغییرات اتصال هنگام تغییر شبکه اینجا ظاهر می‌شوند.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = t.greyText,
                 )

@@ -33,7 +33,7 @@ fun LoginScreen(
     onGoRegister: () -> Unit,
     viewModel: AuthViewModel = hiltViewModel(),
 ) {
-    AuthForm(title = "Log in", submitLabel = "LOG IN", needsPassword = true, onGoOther = onGoRegister, onSuccess = onSuccess, viewModel = viewModel, submit = { n, p, _ -> viewModel.login(n, p) })
+    AuthForm(title = "ورود", submitLabel = "ورود به حساب", needsPassword = true, onGoOther = onGoRegister, onSuccess = onSuccess, viewModel = viewModel, submit = { n, p, _ -> viewModel.login(n, p) })
 }
 
 @Composable
@@ -42,7 +42,7 @@ fun RegisterScreen(
     onGoLogin: () -> Unit,
     viewModel: AuthViewModel = hiltViewModel(),
 ) {
-    AuthForm(title = "Create account", submitLabel = "REGISTER", needsPassword = true, onGoOther = onGoLogin, onSuccess = onSuccess, viewModel = viewModel, submit = viewModel::register)
+    AuthForm(title = "ساخت حساب", submitLabel = "ثبت‌نام", needsPassword = true, onGoOther = onGoLogin, onSuccess = onSuccess, viewModel = viewModel, submit = viewModel::register)
 }
 
 @Composable
@@ -73,20 +73,20 @@ private fun AuthForm(
             StTextField(
                 value = displayName,
                 onValueChange = { displayName = it },
-                label = "Display name",
+                label = "نام نمایشی",
             )
             if (needsPassword) {
                 Spacer(Modifier.height(12.dp))
                 StTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = "Password (optional)",
+                    label = "رمز عبور (اختیاری)",
                 )
                 Spacer(Modifier.height(12.dp))
                 StTextField(
                     value = inviteCode,
                     onValueChange = { inviteCode = it.uppercase() },
-                    label = "Invite code (from an admin)",
+                    label = "کد دعوت (از مدیر)",
                     placeholder = "WT-XXXX-XXXX",
                 )
             }
@@ -97,7 +97,7 @@ private fun AuthForm(
                 }
                 AuthUiState.Loading -> {
                     Spacer(Modifier.height(10.dp))
-                    StateBlock(title = "Contacting server…", loading = true)
+                    StateBlock(title = "در حال تماس با سرور…", loading = true)
                 }
                 else -> Unit
             }
@@ -112,7 +112,7 @@ private fun AuthForm(
             )
             Spacer(Modifier.height(8.dp))
             StButton(
-                if (title == "Log in") "CREATE ACCOUNT INSTEAD" else "LOG IN INSTEAD",
+                if (title == "ورود") "به‌جای آن، ثبت‌نام" else "به‌جای آن، ورود",
                 onGoOther,
                 modifier = Modifier.fillMaxWidth(),
                 style = StButtonStyle.Ghost,
@@ -142,16 +142,16 @@ fun DeviceVerificationScreen(
             .padding(vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        StTopBar(title = "Device verified")
+        StTopBar(title = "دستگاه تأیید شد")
         Spacer(Modifier.height(8.dp))
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.emerald) {
-            Text("SIGNED IN AS", style = MaterialTheme.typography.labelLarge, color = t.greyText)
-            Text(session.displayName.ifBlank { "unknown" }, style = MaterialTheme.typography.titleLarge)
+            Text("ورود با نام", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+            Text(session.displayName.ifBlank { "نامشخص" }, style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(12.dp))
-            Text("DEVICE ID", style = MaterialTheme.typography.labelLarge, color = t.greyText)
-            Text(session.deviceId.ifBlank { "pending registration" }, style = MaterialTheme.typography.labelMedium)
+            Text("شناسه دستگاه", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+            Text(session.deviceId.ifBlank { "در انتظار ثبت دستگاه" }, style = MaterialTheme.typography.labelMedium)
         }
         Spacer(Modifier.height(20.dp))
-        StButton("CONTINUE", onDone, Modifier.padding(horizontal = 16.dp).fillMaxWidth())
+        StButton("ادامه", onDone, Modifier.padding(horizontal = 16.dp).fillMaxWidth())
     }
 }
