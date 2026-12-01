@@ -26,7 +26,7 @@ export default function UsersPage() {
     try {
       await disable.mutateAsync({ id, disabled: !currentlyDisabled });
     } catch {
-      setActionError("Failed to update the user. The server rejected or did not accept the request.");
+      setActionError("به‌روزرسانی کاربر انجام نشد؛ سرور درخواست را نپذیرفت.");
       queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
     }
   };
@@ -35,14 +35,14 @@ export default function UsersPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">User management</h1>
-          <p className="text-sm text-muted-foreground">List, search and disable user accounts.</p>
+          <h1 className="text-2xl font-bold">مدیریت کاربران</h1>
+          <p className="text-sm text-muted-foreground">فهرست، جست‌وجو و غیرفعال‌سازی حساب کاربران.</p>
         </div>
         {users.isSuccess && (
           <Input
             type="search"
-            aria-label="Search users"
-            placeholder="Search by name or ID…"
+            aria-label="جست‌وجوی کاربران"
+            placeholder="جست‌وجو بر اساس نام یا شناسه…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="max-w-xs"
@@ -56,15 +56,15 @@ export default function UsersPage() {
         <ErrorState message={users.error.message} onRetry={() => users.refetch()} />
       ) : filtered.length === 0 ? (
         search ? (
-          <EmptyState title="No matching users" description={`No users match “${search}”.`} />
+          <EmptyState title="کاربری یافت نشد" description={`هیچ کاربری با «${search}» مطابقت ندارد.`} />
         ) : (
-          <EmptyState title="No users" description="The server reports zero users." />
+          <EmptyState title="کاربری نیست" description="سرور هیچ کاربری گزارش نمی‌کند." />
         )
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Users</CardTitle>
-            <CardDescription>{filtered.length} users returned by the server</CardDescription>
+            <CardTitle>کاربران</CardTitle>
+            <CardDescription>{filtered.length.toLocaleString("fa-IR")} کاربر</CardDescription>
           </CardHeader>
           <CardContent>
             {actionError && (
@@ -75,13 +75,13 @@ export default function UsersPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Display name</TableHead>
-                  <TableHead>ID</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Created</TableHead>
+                  <TableHead>نام نمایشی</TableHead>
+                  <TableHead>شناسه</TableHead>
+                  <TableHead>نقش</TableHead>
+                  <TableHead>وضعیت</TableHead>
+                  <TableHead>تاریخ ساخت</TableHead>
                   <TableHead>
-                    <span className="sr-only">Actions</span>
+                    <span className="sr-only">عملیات</span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -97,23 +97,23 @@ export default function UsersPage() {
                     </TableCell>
                     <TableCell>
                       {u.disabled ? (
-                        <Badge variant="destructive">Disabled</Badge>
+                        <Badge variant="destructive">غیرفعال</Badge>
                       ) : (
-                        <Badge variant="success">Active</Badge>
+                        <Badge variant="success">فعال</Badge>
                       )}
                     </TableCell>
                     <TableCell className="text-muted-foreground">
-                      {u.created_at ? new Date(u.created_at).toLocaleDateString() : "—"}
+                      {u.created_at ? new Date(u.created_at).toLocaleDateString("fa-IR") : "—"}
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="text-end">
                       <Button
                         size="sm"
                         variant={u.disabled ? "outline" : "destructive"}
                         disabled={disable.isPending}
                         onClick={() => toggleDisabled(u.id, !!u.disabled)}
-                        aria-label={u.disabled ? `Re-enable ${u.display_name}` : `Disable ${u.display_name}`}
+                        aria-label={u.disabled ? `فعال‌سازی ${u.display_name}` : `غیرفعال‌سازی ${u.display_name}`}
                       >
-                        {u.disabled ? "Enable" : "Disable"}
+                        {u.disabled ? "فعال‌سازی" : "غیرفعال‌سازی"}
                       </Button>
                     </TableCell>
                   </TableRow>

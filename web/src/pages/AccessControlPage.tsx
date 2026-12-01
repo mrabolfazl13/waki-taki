@@ -11,7 +11,7 @@ export default function AccessControlPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">Access control</h1>
+        <h1 className="text-2xl font-semibold">کنترل دسترسی</h1>
         <p className="text-sm text-muted-foreground">
           Administrators and their access level, derived from the live user list.
         </p>
@@ -26,7 +26,7 @@ export default function AccessControlPage() {
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Accounts by role</CardTitle>
+            <CardTitle>حساب‌ها بر اساس نقش</CardTitle>
             <CardDescription>
               {(users.data?.filter((u) => u.role === "admin").length ?? 0)} administrator(s) of{" "}
               {users.data?.length} account(s)
@@ -36,10 +36,10 @@ export default function AccessControlPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Display name</TableHead>
-                  <TableHead>ID</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>نام نمایشی</TableHead>
+                  <TableHead>شناسه</TableHead>
+                  <TableHead>نقش</TableHead>
+                  <TableHead>وضعیت</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

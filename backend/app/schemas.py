@@ -30,6 +30,7 @@ class RegisterIn(BaseModel):
 
 class SignupInviteCreateIn(BaseModel):
     ttl_hours: int = Field(default=72, ge=1, le=24 * 30)
+    max_uses: int = Field(default=1, ge=1, le=500)
 
 
 class SignupInviteOut(BaseModel):
@@ -39,6 +40,8 @@ class SignupInviteOut(BaseModel):
     expires_at: str
     used_by: str | None = None
     used_at: str | None = None
+    used_count: int = 0
+    max_uses: int = 1
     # Only present in the create response, so the raw code is shown once.
     code: str | None = None
 

@@ -15,7 +15,7 @@ export default function RealtimePage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">Realtime infrastructure</h1>
+        <h1 className="text-2xl font-semibold">زیرساخت لحظه‌ای</h1>
         <p className="text-sm text-muted-foreground">
           WebSocket connection counts and relay metrics from GET /admin/health. Values are shown only when the server reports them.
         </p>
@@ -33,15 +33,15 @@ export default function RealtimePage() {
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Reported realtime metrics</CardTitle>
-            <CardDescription>{wsMetrics.length} metric(s) reported by the server</CardDescription>
+            <CardTitle>سنجه‌های لحظه‌ای</CardTitle>
+            <CardDescription>{wsMetrics.length.toLocaleString("fa-IR")} سنجه</CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Metric</TableHead>
-                  <TableHead>Value</TableHead>
+                  <TableHead>سنجه</TableHead>
+                  <TableHead>مقدار</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

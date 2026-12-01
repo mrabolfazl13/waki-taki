@@ -5,28 +5,28 @@ import { Badge } from "../components/ui/badge";
 export default function DevicesPage() {
   return (
     <GenericListPage<Device>
-      title="Device management"
-      description="Registered devices across all users."
+      title="مدیریت دستگاه‌ها"
+      description="دستگاه‌های ثبت‌شده همه کاربران."
       queryKey="devices"
       path="/admin/devices"
       itemSchema={deviceSchema}
       rowKey={(d) => d.id}
       columns={[
-        { header: "Device ID", cell: (d) => <TruncatedId id={d.id} /> },
-        { header: "User ID", cell: (d) => (d.user_id ? <TruncatedId id={d.user_id} /> : <UnknownBadge />) },
-        { header: "Name", cell: (d) => d.name ?? <UnknownBadge /> },
+        { header: "شناسه دستگاه", cell: (d) => <TruncatedId id={d.id} /> },
+        { header: "شناسه کاربر", cell: (d) => (d.user_id ? <TruncatedId id={d.user_id} /> : <UnknownBadge />) },
+        { header: "نام", cell: (d) => d.name ?? <UnknownBadge /> },
         {
-          header: "Status",
+          header: "وضعیت",
           cell: (d) =>
             d.revoked_at != null ? (
-              <Badge variant="destructive">Revoked</Badge>
+              <Badge variant="destructive">لغو‌شده</Badge>
             ) : (
-              <Badge variant="success">Active</Badge>
+              <Badge variant="success">فعال</Badge>
             ),
         },
         {
-          header: "Registered",
-          cell: (d) => (d.registered_at ? new Date(d.registered_at).toLocaleDateString() : "—"),
+          header: "تاریخ ثبت",
+          cell: (d) => (d.registered_at ? new Date(d.registered_at).toLocaleDateString("fa-IR") : "—"),
         },
       ]}
     />

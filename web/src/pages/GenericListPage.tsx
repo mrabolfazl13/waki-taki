@@ -40,12 +40,12 @@ export default function GenericListPage<T>({ title, description, queryKey, path,
       ) : query.isError ? (
         <ErrorState message={query.error.message} onRetry={() => query.refetch()} />
       ) : (query.data?.length ?? 0) === 0 ? (
-        <EmptyState title="No records" description="The server reports zero records for this view." />
+        <EmptyState title="رکوردی نیست" description="سرور برای این نما رکوردی گزارش نمی‌کند." />
       ) : (
         <Card>
           <CardHeader>
             <CardTitle>{title}</CardTitle>
-            <CardDescription>{query.data?.length} records returned by the server</CardDescription>
+            <CardDescription>{(query.data?.length ?? 0).toLocaleString("fa-IR")} رکورد</CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
@@ -83,8 +83,8 @@ export function TruncatedId({ id }: { id: string }) {
 
 export function UnknownBadge() {
   return (
-    <Badge variant="warning" title="The server did not provide this value">
-      Unavailable
+    <Badge variant="warning" title="سرور این مقدار را ارائه نکرده است">
+      نامشخص
     </Badge>
   );
 }

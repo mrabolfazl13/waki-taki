@@ -25,7 +25,7 @@ export default function ChannelsPage() {
     try {
       await del.mutateAsync(id);
     } catch {
-      setActionError(`Failed to delete channel “${name}”.`);
+      setActionError(`حذف کانال «${name}» انجام نشد.`);
       queryClient.invalidateQueries({ queryKey: ["admin", "channels"] });
     }
   };
@@ -34,14 +34,14 @@ export default function ChannelsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Channel management</h1>
-          <p className="text-sm text-muted-foreground">Channels with server-reported member counts.</p>
+          <h1 className="text-2xl font-bold">مدیریت کانال‌ها</h1>
+          <p className="text-sm text-muted-foreground">کانال‌ها با تعداد اعضای گزارش‌شده از سرور.</p>
         </div>
         {channels.isSuccess && (
           <Input
             type="search"
-            aria-label="Search channels"
-            placeholder="Search by name or ID…"
+            aria-label="جست‌وجوی کانال‌ها"
+            placeholder="جست‌وجو بر اساس نام یا شناسه…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             className="max-w-xs"
@@ -55,14 +55,14 @@ export default function ChannelsPage() {
         <ErrorState message={channels.error.message} onRetry={() => channels.refetch()} />
       ) : filtered.length === 0 ? (
         <EmptyState
-          title={search ? "No matching channels" : "No channels"}
-          description={search ? `No channels match “${search}”.` : "The server reports zero channels."}
+          title={search ? "کانالی یافت نشد" : "کانالی نیست"}
+          description={search ? `هیچ کانالی با «${search}» مطابقت ندارد.` : "سرور هیچ کانالی گزارش نمی‌کند."}
         />
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Channels</CardTitle>
-            <CardDescription>{filtered.length} channels returned by the server</CardDescription>
+            <CardTitle>کانال‌ها</CardTitle>
+            <CardDescription>{filtered.length.toLocaleString("fa-IR")} کانال</CardDescription>
           </CardHeader>
           <CardContent>
             {actionError && (
@@ -73,12 +73,12 @@ export default function ChannelsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Name</TableHead>
-                  <TableHead>ID</TableHead>
-                  <TableHead>Members</TableHead>
-                  <TableHead>Created</TableHead>
+                  <TableHead>نام</TableHead>
+                  <TableHead>شناسه</TableHead>
+                  <TableHead>اعضا</TableHead>
+                  <TableHead>تاریخ ساخت</TableHead>
                   <TableHead>
-                    <span className="sr-only">Actions</span>
+                    <span className="sr-only">عملیات</span>
                   </TableHead>
                 </TableRow>
               </TableHeader>
@@ -91,25 +91,25 @@ export default function ChannelsPage() {
                     </TableCell>
                     <TableCell>
                       {c.member_count !== undefined ? (
-                        <span className="tabular-nums">{c.member_count}</span>
+                        <span className="tabular-nums">{c.member_count.toLocaleString("fa-IR")}</span>
                       ) : (
-                        <span className="text-xs text-warning" title="The server did not report a member count for this channel">
-                          Unavailable
+                        <span className="text-xs text-warning" title="سرور تعداد اعضا را گزارش نکرده است">
+                          نامشخص
                         </span>
                       )}
                     </TableCell>
                     <TableCell className="text-muted-foreground">
-                      {c.created_at ? new Date(c.created_at).toLocaleDateString() : "—"}
+                      {c.created_at ? new Date(c.created_at).toLocaleDateString("fa-IR") : "—"}
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="text-end">
                       <Button
                         size="sm"
                         variant="destructive"
                         disabled={del.isPending}
                         onClick={() => handleDelete(c.id, c.name)}
-                        aria-label={`Delete channel ${c.name}`}
+                        aria-label={`حذف کانال ${c.name}`}
                       >
-                        Delete
+                        حذف
                       </Button>
                     </TableCell>
                   </TableRow>

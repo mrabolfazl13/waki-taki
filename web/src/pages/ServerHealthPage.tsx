@@ -30,7 +30,7 @@ export default function ServerHealthPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">Server health</h1>
+        <h1 className="text-2xl font-semibold">سلامت سرور</h1>
         <p className="text-sm text-muted-foreground">
           Liveness (GET /health) and admin-gated health detail (GET /admin/health), refreshed every 15&nbsp;s.
         </p>
@@ -38,7 +38,7 @@ export default function ServerHealthPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Public liveness probe</CardTitle>
+          <CardTitle>پروس زنده‌بودن عمومی</CardTitle>
           <CardDescription>GET /health — intentionally carries no detail</CardDescription>
         </CardHeader>
         <CardContent>
@@ -57,8 +57,8 @@ export default function ServerHealthPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Admin health detail</CardTitle>
-          <CardDescription>GET /admin/health — all server-reported metrics</CardDescription>
+          <CardTitle>جزئیات سلامت (مدیر)</CardTitle>
+          <CardDescription>GET /admin/health — همه سنجه‌های گزارش‌شده از سرور</CardDescription>
         </CardHeader>
         <CardContent>
           {adminHealth.isPending ? (
@@ -71,8 +71,8 @@ export default function ServerHealthPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Metric</TableHead>
-                  <TableHead>Value</TableHead>
+                  <TableHead>سنجه</TableHead>
+                  <TableHead>مقدار</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

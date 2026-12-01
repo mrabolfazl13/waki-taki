@@ -8,32 +8,40 @@ import { SeverityBadge } from "../components/ui/badge";
 function StatCard({
   title,
   value,
+  hint,
   loading,
   unavailable,
   href,
 }: {
   title: string;
   value: number | null;
+  hint?: string;
   loading: boolean;
   unavailable: boolean;
   href: string;
 }) {
   return (
-    <Card>
-      <CardHeader className="pb-2">
-        <CardDescription>
+    <Card className="rounded-2xl transition-shadow hover:shadow-md">
+      <CardHeader className="pb-1">
+        <CardDescription className="flex items-center justify-between">
           <Link to={href} className="hover:underline">
             {title}
+          </Link>
+          <Link to={href} className="text-xs opacity-50" aria-hidden="true">
+            ←
           </Link>
         </CardDescription>
       </CardHeader>
       <CardContent>
         {loading ? (
-          <div className="h-8 w-16 animate-pulse rounded bg-muted" aria-hidden="true" />
+          <div className="h-9 w-16 animate-pulse rounded bg-muted" aria-hidden="true" />
         ) : unavailable ? (
-          <span className="text-sm text-warning">Unavailable</span>
+          <span className="text-sm text-warning">در دسترس نیست</span>
         ) : (
-          <span className="text-3xl font-semibold tabular-nums">{value}</span>
+          <div className="flex items-baseline gap-2">
+            <span className="text-3xl font-bold tabular-nums">{value?.toLocaleString("fa-IR")}</span>
+            {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+          </div>
         )}
       </CardContent>
     </Card>
@@ -41,6 +49,13 @@ function StatCard({
 }
 
 const SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"] as const;
+const SEVERITY_FA: Record<string, string> = {
+  critical: "بحرانی",
+  high: "بالا",
+  medium: "متوسط",
+  low: "کم",
+  info: "اطلاع",
+};
 
 export default function DashboardPage() {
   const users = useUsers();
@@ -50,7 +65,7 @@ export default function DashboardPage() {
 
   const anyLoading = users.isPending || channels.isPending || events.isPending || health.isPending;
 
-  if (anyLoading) return <LoadingState label="Loading dashboard…" />;
+  if (anyLoading) return <LoadingState label="در حال بارگذاری داشبورد…" />;
 
   const usersUnavailable = users.isError;
   const channelsUnavailable = channels.isError;
@@ -65,7 +80,10 @@ export default function DashboardPage() {
     const s = e.severity.toLowerCase();
     severityCounts.set(s, (severityCounts.get(s) ?? 0) + 1);
   }
-  const chartData = SEVERITY_ORDER.map((sev) => ({ severity: sev, count: severityCounts.get(sev) ?? 0 }));
+  const chartData = SEVERITY_ORDER.map((sev) => ({
+    severity: SEVERITY_FA[sev] ?? sev,
+    count: severityCounts.get(sev) ?? 0,
+  }));
   const hasChartData = events.data != null;
 
   // Realtime metrics only if the backend actually exposes them in /admin/health.
@@ -76,30 +94,30 @@ export default function DashboardPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">Dashboard</h1>
-        <p className="text-sm text-muted-foreground">Live overview from the admin API.</p>
+        <h1 className="text-2xl font-bold">داشبورد</h1>
+        <p className="text-sm text-muted-foreground">نمای کلی لحظه‌ای از وضعیت سامانه.</p>
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard title="Total users" value={users.data?.length ?? null} loading={users.isPending} unavailable={usersUnavailable} href="/users" />
-        <StatCard title="Channels" value={channels.data?.length ?? null} loading={channels.isPending} unavailable={channelsUnavailable} href="/channels" />
-        <StatCard title="Disabled users" value={disabledUsers} loading={users.isPending} unavailable={usersUnavailable} href="/users" />
-        <StatCard title="Admin users" value={adminUsers} loading={users.isPending} unavailable={usersUnavailable} href="/access-control" />
+        <StatCard title="کل کاربران" value={users.data?.length ?? null} hint="نفر" loading={users.isPending} unavailable={usersUnavailable} href="/users" />
+        <StatCard title="کانال‌ها" value={channels.data?.length ?? null} hint="کانال" loading={channels.isPending} unavailable={channelsUnavailable} href="/channels" />
+        <StatCard title="کاربران غیرفعال" value={disabledUsers} hint="نفر" loading={users.isPending} unavailable={usersUnavailable} href="/users" />
+        <StatCard title="مدیران" value={adminUsers} hint="نفر" loading={users.isPending} unavailable={usersUnavailable} href="/access-control" />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
+        <Card className="rounded-2xl">
           <CardHeader>
-            <CardTitle>Security events by severity</CardTitle>
+            <CardTitle>رویدادهای امنیتی بر اساس شدت</CardTitle>
             <CardDescription>
-              {hasChartData ? `${events.data?.length ?? 0} events reported by the server` : "Source data unavailable"}
+              {hasChartData ? `${(events.data?.length ?? 0).toLocaleString("fa-IR")} رویداد گزارش‌شده` : "داده منبع در دسترس نیست"}
             </CardDescription>
           </CardHeader>
           <CardContent>
             {eventsUnavailable ? (
-              <UnavailableState title="Event data unavailable" reason="GET /admin/security-events did not return usable data." />
+              <UnavailableState title="داده رویدادها در دسترس نیست" reason="GET /admin/security-events داده قابل استفاده برنگرداند." />
             ) : hasChartData && (events.data?.length ?? 0) > 0 ? (
-              <div className="h-64" role="img" aria-label="Bar chart of security event counts by severity">
+              <div className="h-64" role="img" aria-label="نمودار رویدادهای امنیتی بر اساس شدت">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={chartData}>
                     <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
@@ -107,64 +125,64 @@ export default function DashboardPage() {
                     <YAxis allowDecimals={false} stroke="var(--color-muted-foreground)" fontSize={12} />
                     <Tooltip
                       contentStyle={{ background: "var(--color-card)", border: "1px solid var(--color-border)", borderRadius: 8 }}
-                      formatter={(value) => [value, "events"]}
+                      formatter={(value) => [value, "رویداد"]}
                     />
-                    <Bar dataKey="count" fill="var(--color-primary)" radius={4} />
+                    <Bar dataKey="count" fill="var(--color-primary)" radius={6} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
             ) : (
               <p className="py-8 text-center text-sm text-muted-foreground">
-                No security events have been recorded.
+                هنوز رویداد امنیتی ثبت نشده است.
               </p>
             )}
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="rounded-2xl">
           <CardHeader>
-            <CardTitle>Realtime connections</CardTitle>
-            <CardDescription>WebSocket metrics from GET /admin/health</CardDescription>
+            <CardTitle>اتصال‌های لحظه‌ای</CardTitle>
+            <CardDescription>سنجه‌های WebSocket از GET /admin/health</CardDescription>
           </CardHeader>
           <CardContent>
             {healthUnavailable ? (
-              <UnavailableState title="Health data unavailable" reason="GET /admin/health did not return usable data." />
+              <UnavailableState title="داده سلامت در دسترس نیست" reason="GET /admin/health داده قابل استفاده برنگرداند." />
             ) : wsValue !== null ? (
               <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-semibold tabular-nums">{wsValue}</span>
+                <span className="text-3xl font-bold tabular-nums">{wsValue.toLocaleString("fa-IR")}</span>
                 <span className="text-sm text-muted-foreground">{wsEntries[0]?.[0]}</span>
               </div>
             ) : (
               <UnavailableState
-                title="Realtime metrics unavailable"
-                reason="The health endpoint did not report any WebSocket connection metrics. Counts are not inferred."
+                title="سنجه لحظه‌ای در دسترس نیست"
+                reason="نقطه پایانی سلامت، سنجه اتصال WebSocket گزارش نکرده است."
               />
             )}
             <div className="mt-3 text-sm">
               <Link to="/realtime" className="text-primary hover:underline">
-                Realtime infrastructure →
+                زیرساخت لحظه‌ای →
               </Link>
             </div>
           </CardContent>
         </Card>
       </div>
 
-      <Card>
+      <Card className="rounded-2xl">
         <CardHeader>
-          <CardTitle>Recent security events</CardTitle>
+          <CardTitle>آخرین رویدادهای امنیتی</CardTitle>
         </CardHeader>
         <CardContent>
           {eventsUnavailable ? (
             <UnavailableState />
           ) : (events.data?.length ?? 0) === 0 ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">No security events recorded.</p>
+            <p className="py-6 text-center text-sm text-muted-foreground">رویدادی ثبت نشده است.</p>
           ) : (
             <ul className="divide-y divide-border">
               {events.data?.slice(0, 5).map((e) => (
-                <li key={e.id} className="flex items-center justify-between gap-3 py-2">
+                <li key={e.id} className="flex items-center justify-between gap-3 py-2.5">
                   <span className="min-w-0 truncate text-sm">{e.type}</span>
                   <span className="flex items-center gap-3 whitespace-nowrap text-xs text-muted-foreground">
-                    {e.created_at && <span>{new Date(e.created_at).toLocaleString()}</span>}
+                    {e.created_at && <span>{new Date(e.created_at).toLocaleString("fa-IR")}</span>}
                     <SeverityBadge severity={e.severity} />
                   </span>
                 </li>

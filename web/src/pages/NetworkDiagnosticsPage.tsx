@@ -58,7 +58,7 @@ export default function NetworkDiagnosticsPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">Network diagnostics</h1>
+        <h1 className="text-2xl font-semibold">عیب‌یابی شبکه</h1>
         <p className="text-sm text-muted-foreground">
           Real round-trip latency measurements from this browser to the backend API. No synthetic or cached values.
         </p>
@@ -66,8 +66,8 @@ export default function NetworkDiagnosticsPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Backend reachability</CardTitle>
-          <CardDescription>Continuous probe of GET /health (30 s interval)</CardDescription>
+          <CardTitle>دسترس‌پذیری سرور</CardTitle>
+          <CardDescription>Continuous probe of GET /health (هر ۳۰ ثانیه)</CardDescription>
         </CardHeader>
         <CardContent>
           {liveness.isPending ? (
@@ -86,8 +86,8 @@ export default function NetworkDiagnosticsPage() {
       <Card>
         <CardHeader className="flex-row items-center justify-between space-y-0">
           <div>
-            <CardTitle>Latency probes</CardTitle>
-            <CardDescription>Measured on demand, single round trip per endpoint</CardDescription>
+            <CardTitle>سنجش تأخیر</CardTitle>
+            <CardDescription>اندازه‌گیری درخواستی، یک رفت‌وبرگشت برای هر نقطه پایانی</CardDescription>
           </div>
           <Button onClick={runProbes} disabled={busy}>
             {busy ? "Probing…" : "Run probes"}
@@ -102,10 +102,10 @@ export default function NetworkDiagnosticsPage() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Endpoint</TableHead>
-                  <TableHead>Result</TableHead>
-                  <TableHead>HTTP status</TableHead>
-                  <TableHead>Round trip</TableHead>
+                  <TableHead>نقطه پایانی</TableHead>
+                  <TableHead>نتیجه</TableHead>
+                  <TableHead>وضعیت HTTP</TableHead>
+                  <TableHead>رفت‌وبرگشت</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

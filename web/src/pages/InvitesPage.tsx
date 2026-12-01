@@ -16,29 +16,39 @@ const inviteSchema = z.object({
   expires_at: z.string(),
   used_by: z.string().nullable().optional(),
   used_at: z.string().nullable().optional(),
+  used_count: z.number().optional(),
+  max_uses: z.number().optional(),
 });
 type Invite = z.infer<typeof inviteSchema>;
 
 const mintSchema = inviteSchema.extend({ code: z.string() });
 
-function statusOf(i: Invite): { label: string; tone: "default" | "success" | "destructive" } {
-  if (i.used_by) return { label: "used", tone: "default" };
-  if (new Date(i.expires_at).getTime() < Date.now()) return { label: "expired", tone: "destructive" };
-  return { label: "unused", tone: "success" };
+const QUOTAS = [1, 10, 50, 100];
+
+function statusOf(i: Invite): { label: string; variant: "default" | "secondary" | "destructive" | "success" } {
+  const used = i.used_count ?? (i.used_by ? 1 : 0);
+  const max = i.max_uses ?? 1;
+  if (used >= max) return { label: "تمام‌شده", variant: "secondary" };
+  if (new Date(i.expires_at).getTime() < Date.now()) return { label: "منقضی", variant: "destructive" };
+  if (used > 0) return { label: "در حال استفاده", variant: "default" };
+  return { label: "فعال", variant: "success" };
 }
 
-/** Single-use signup invite codes: mint once, copy the raw code, hand it to the user. */
+/** Signup invite codes: single-use or shared with several people (max_uses). */
 export default function InvitesPage() {
   const invites = useAdminList<Invite>("signup-invites", "/admin/invites", inviteSchema);
   const queryClient = useQueryClient();
-  const [minted, setMinted] = useState<string | null>(null);
+  const [quota, setQuota] = useState(1);
+  const [minted, setMinted] = useState<{ code: string; maxUses: number } | null>(null);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const mint = useMutation({
     mutationFn: async () =>
-      api("/admin/invites", mintSchema, { method: "POST", body: { ttl_hours: 72 } }),
+      api("/admin/invites", mintSchema, { method: "POST", body: { ttl_hours: 72, max_uses: quota } }),
     onSuccess: (created) => {
-      setMinted(created.code);
+      setMinted({ code: created.code ?? "", maxUses: created.max_uses ?? 1 });
+      setCopied(false);
       setError(null);
       void queryClient.invalidateQueries({ queryKey: ["admin", "signup-invites"] });
     },
@@ -51,36 +61,92 @@ export default function InvitesPage() {
     onError: (e) => setError(e instanceof ApiError ? e.message : String(e)),
   });
 
+  const joinUrl = minted ? `${window.location.origin}/join/${encodeURIComponent(minted.code)}` : null;
+
+  const copy = async (text: string) => {
+    await navigator.clipboard.writeText(text);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold">Signup Invites</h1>
+        <h1 className="text-2xl font-bold">دعوت‌نامه‌های ثبت‌نام</h1>
         <p className="text-sm text-muted-foreground">
-          Single-use codes for registering accounts. When the server enforces invites, a new user can only
-          register with a valid unused code.
+          کد دعوت برای ساخت حساب جدید. هر کد را می‌توان به یک نفر یا به چند نفر (تا سهمیه انتخابی) داد.
         </p>
       </div>
 
-      <Card>
+      <Card className="rounded-2xl">
         <CardHeader>
-          <CardTitle>Create invite code</CardTitle>
-          <CardDescription>The raw code is shown only once — copy it now.</CardDescription>
+          <CardTitle>ساخت کد دعوت</CardTitle>
+          <CardDescription>
+            کد اصلی فقط یک‌بار نمایش داده می‌شود — همین حالا آن را کپی کنید.
+          </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
-          <Button onClick={() => mint.mutate()} disabled={mint.isPending}>
-            {mint.isPending ? "Creating…" : "Create single-use invite"}
-          </Button>
+        <CardContent className="space-y-4">
+          <div>
+            <p className="mb-2 text-sm font-medium">این کد برای چند نفر قابل استفاده باشد؟</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="سهمیه استفاده">
+              {QUOTAS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setQuota(n)}
+                  aria-pressed={quota === n}
+                  className={`rounded-full border px-4 py-1.5 text-sm transition-colors ${
+                    quota === n
+                      ? "border-primary bg-primary/10 font-semibold text-primary"
+                      : "border-border text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  {n === 1 ? "یک نفر" : `${n.toLocaleString("fa-IR")} نفر`}
+                </button>
+              ))}
+            </div>
+            {quota > 1 && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                همین یک کد را برای {quota.toLocaleString("fa-IR")} نفر بفرستید؛ هر نفر می‌تواند یک بار با آن ثبت‌نام کند.
+              </p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => mint.mutate()} disabled={mint.isPending}>
+              {mint.isPending ? "در حال ساخت…" : "ساخت کد دعوت"}
+            </Button>
+          </div>
+
           {minted && (
-            <div className="flex flex-wrap items-center gap-3 rounded-md border p-3">
-              <code className="font-mono text-lg font-semibold tracking-widest">{minted}</code>
-              <Button
-                variant="outline"
-                onClick={() => void navigator.clipboard.writeText(minted)}
-              >
-                Copy
-              </Button>
+            <div className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4">
+              <div className="flex flex-wrap items-center gap-3">
+                <code className="rounded-lg bg-card px-3 py-1.5 font-mono text-lg font-bold tracking-widest" dir="ltr">
+                  {minted.code}
+                </code>
+                <Button variant="outline" size="sm" onClick={() => void copy(minted.code)}>
+                  {copied ? "کپی شد ✓" : "کپی کد"}
+                </Button>
+                {minted.maxUses > 1 && (
+                  <Badge variant="default">
+                    سهمیه: {minted.maxUses.toLocaleString("fa-IR")} نفر
+                  </Badge>
+                )}
+              </div>
+              {joinUrl && (
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <span className="text-muted-foreground">لینک دعوت:</span>
+                  <code className="max-w-full truncate rounded bg-card px-2 py-1 font-mono text-xs" dir="ltr">
+                    {joinUrl}
+                  </code>
+                  <Button variant="outline" size="sm" onClick={() => void copy(joinUrl)}>
+                    کپی لینک
+                  </Button>
+                </div>
+              )}
             </div>
           )}
+
           {error && <p className="text-sm text-destructive">{error}</p>}
         </CardContent>
       </Card>
@@ -91,43 +157,55 @@ export default function InvitesPage() {
         <ErrorState message={invites.error.message} onRetry={() => invites.refetch()} />
       ) : (invites.data?.length ?? 0) === 0 ? (
         <EmptyState
-          title="No invites"
-          description="Create a code above and share it with the person you want to invite."
+          title="هنوز دعوت‌نامه‌ای نیست"
+          description="با دکمه بالا یک کد بسازید و به فرد یا افراد موردنظر بدهید."
         />
       ) : (
-        <Card>
+        <Card className="rounded-2xl">
           <CardHeader>
-            <CardTitle>Invite history</CardTitle>
-            <CardDescription>{invites.data?.length} codes</CardDescription>
+            <CardTitle>تاریخچه دعوت‌نامه‌ها</CardTitle>
+            <CardDescription>{(invites.data?.length ?? 0).toLocaleString("fa-IR")} کد</CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Created</TableHead>
-                  <TableHead>Expires</TableHead>
-                  <TableHead>Used by</TableHead>
+                  <TableHead>وضعیت</TableHead>
+                  <TableHead>استفاده</TableHead>
+                  <TableHead>ساخت</TableHead>
+                  <TableHead>انقضا</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {invites.data?.map((i) => {
                   const st = statusOf(i);
+                  const used = i.used_count ?? (i.used_by ? 1 : 0);
+                  const max = i.max_uses ?? 1;
                   return (
                     <TableRow key={i.id}>
                       <TableCell>
-                        <Badge variant={st.tone === "success" ? "default" : st.tone === "destructive" ? "destructive" : "secondary"}>
-                          {st.label}
-                        </Badge>
+                        <Badge variant={st.variant}>{st.label}</Badge>
                       </TableCell>
-                      <TableCell>{new Date(i.created_at).toLocaleString()}</TableCell>
-                      <TableCell>{new Date(i.expires_at).toLocaleString()}</TableCell>
-                      <TableCell>{i.used_by ?? "—"}</TableCell>
-                      <TableCell className="text-right">
-                        {!i.used_by && (
+                      <TableCell>
+                        <span className="inline-flex items-center gap-2">
+                          <span className="tabular-nums">
+                            {used.toLocaleString("fa-IR")} از {max.toLocaleString("fa-IR")}
+                          </span>
+                          <span className="h-1.5 w-16 overflow-hidden rounded-full bg-muted">
+                            <span
+                              className="block h-full rounded-full bg-primary"
+                              style={{ width: `${Math.min(100, (used / max) * 100)}%` }}
+                            />
+                          </span>
+                        </span>
+                      </TableCell>
+                      <TableCell>{new Date(i.created_at).toLocaleString("fa-IR")}</TableCell>
+                      <TableCell>{new Date(i.expires_at).toLocaleString("fa-IR")}</TableCell>
+                      <TableCell className="text-end">
+                        {used < max && (
                           <Button variant="outline" size="sm" onClick={() => revoke.mutate(i.id)} disabled={revoke.isPending}>
-                            Revoke
+                            لغو
                           </Button>
                         )}
                       </TableCell>

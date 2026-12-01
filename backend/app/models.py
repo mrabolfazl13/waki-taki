@@ -184,7 +184,10 @@ class Revocation(Base):
 
 
 class SignupInvite(Base):
-    """Single-use registration invite code (only the HMAC of the code is stored)."""
+    """Registration invite code (only the HMAC of the code is stored).
+
+    Multi-use: one code can be redeemed by up to ``max_uses`` people.
+    """
 
     __tablename__ = "signup_invites"
 
@@ -193,8 +196,23 @@ class SignupInvite(Base):
     created_by: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    used_by: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    used_by: Mapped[str | None] = mapped_column(String(32), nullable=True)  # last user
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    used_count: Mapped[int] = mapped_column(Integer, default=0)
+    max_uses: Mapped[int] = mapped_column(Integer, default=1)
+
+
+class SignupInviteUse(Base):
+    """Redemption record: one row per (invite, user) pair."""
+
+    __tablename__ = "signup_invite_uses"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default=_uuid)
+    invite_id: Mapped[str] = mapped_column(String(32), ForeignKey("signup_invites.id"), nullable=False)
+    user_id: Mapped[str] = mapped_column(String(32), ForeignKey("users.id"), nullable=False)
+    used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    __table_args__ = (UniqueConstraint("invite_id", "user_id", name="uq_invite_user"),)
 
 
 class RefreshToken(Base):

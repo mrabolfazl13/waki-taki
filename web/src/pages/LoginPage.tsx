@@ -27,7 +27,7 @@ export default function LoginPage() {
       setError(
         err instanceof ApiError
           ? err.message
-          : "Could not reach the authentication server.",
+          : "ارتباط با سرور احراز هویت برقرار نشد.",
       );
     } finally {
       setBusy(false);
@@ -35,33 +35,53 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader>
-          <CardTitle className="text-lg">SecureTalk Admin</CardTitle>
-          <CardDescription>Sign in with an administrator account.</CardDescription>
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-background p-4">
+      {/* decorative glows */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-32 end-[-10%] size-[420px] rounded-full bg-primary/10 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-32 start-[-10%] size-[420px] rounded-full bg-success/10 blur-3xl"
+      />
+
+      <Card className="w-full max-w-sm rounded-2xl shadow-lg">
+        <CardHeader className="items-center text-center">
+          <span
+            className="mb-1 grid size-12 place-items-center rounded-2xl bg-primary text-xl font-extrabold text-primary-foreground shadow"
+            aria-hidden="true"
+          >
+            و
+          </span>
+          <CardTitle className="text-lg">کنسول مدیریت واکیتاکی</CardTitle>
+          <CardDescription>برای ورود، اطلاعات حساب مدیر را وارد کنید.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             <div className="space-y-1.5">
-              <Label htmlFor="display-name">Display name</Label>
+              <Label htmlFor="display-name">نام کاربری</Label>
               <Input
                 id="display-name"
                 name="display_name"
                 autoComplete="username"
                 required
+                dir="ltr"
+                className="text-left"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
               />
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="password">Password</Label>
+              <Label htmlFor="password">رمز عبور</Label>
               <Input
                 id="password"
                 name="password"
                 type="password"
                 autoComplete="current-password"
                 required
+                dir="ltr"
+                className="text-left"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
@@ -72,9 +92,12 @@ export default function LoginPage() {
               </p>
             )}
             <Button type="submit" className="w-full" disabled={busy}>
-              {busy ? "Signing in…" : "Sign in"}
+              {busy ? "در حال ورود…" : "ورود"}
             </Button>
           </form>
+          <p className="mt-4 text-center text-[11px] text-muted-foreground">
+            دسترسی به این کنسول مخصوص مدیران سیستم است.
+          </p>
         </CardContent>
       </Card>
     </div>

@@ -49,7 +49,7 @@ export default function AdminRolesPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">Administrator roles</h1>
+        <h1 className="text-2xl font-semibold">نقش‌های مدیر</h1>
         <p className="text-sm text-muted-foreground">
           Role assignment via POST /admin/roles (ARCHITECTURE.md §5). Roles are the
           account-level “user”/“admin” enum — there is no per-role permission table.
@@ -58,8 +58,8 @@ export default function AdminRolesPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle>Set user role</CardTitle>
-          <CardDescription>Enter the account id and choose the role to assign.</CardDescription>
+          <CardTitle>تعیین نقش کاربر</CardTitle>
+          <CardDescription>شناسه حساب را وارد و نقش موردنظر را انتخاب کنید.</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={handleSet} className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -111,16 +111,16 @@ export default function AdminRolesPage() {
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Accounts and current roles</CardTitle>
+            <CardTitle>حساب‌ها و نقش‌های فعلی</CardTitle>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Id</TableHead>
-                  <TableHead>Display name</TableHead>
-                  <TableHead>Role</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>شناسه</TableHead>
+                  <TableHead>نام نمایشی</TableHead>
+                  <TableHead>نقش</TableHead>
+                  <TableHead>وضعیت</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

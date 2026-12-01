@@ -32,7 +32,7 @@ export default function SecurityEventsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">Security events</h1>
+          <h1 className="text-2xl font-semibold">رویدادهای امنیتی</h1>
           <p className="text-sm text-muted-foreground">Server-recorded events, filterable by severity.</p>
         </div>
         {events.isSuccess && (
@@ -70,19 +70,19 @@ export default function SecurityEventsPage() {
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Events</CardTitle>
-            <CardDescription>{filtered.length} events returned by the server</CardDescription>
+            <CardTitle>رویدادها</CardTitle>
+            <CardDescription>{filtered.length.toLocaleString("fa-IR")} رویداد</CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Severity</TableHead>
-                  <TableHead>Channel</TableHead>
-                  <TableHead>User</TableHead>
-                  <TableHead>Detail</TableHead>
-                  <TableHead>Recorded</TableHead>
+                  <TableHead>نوع</TableHead>
+                  <TableHead>شدت</TableHead>
+                  <TableHead>کانال</TableHead>
+                  <TableHead>کاربر</TableHead>
+                  <TableHead>جزئیات</TableHead>
+                  <TableHead>زمان ثبت</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

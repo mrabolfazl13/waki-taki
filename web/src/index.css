@@ -20,6 +20,7 @@
   --color-accent-foreground: hsl(221 70% 30%);
   --color-success: hsl(142 70% 32%);
   --color-warning: hsl(32 90% 38%);
+  --radius-card: 1rem;
 }
 
 .dark {
@@ -45,7 +46,13 @@
 body {
   background-color: var(--color-background);
   color: var(--color-foreground);
-  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-family: Vazirmatn, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "ss01";
+}
+
+/* Persian numerals look better tabular in stats */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 *:focus-visible {

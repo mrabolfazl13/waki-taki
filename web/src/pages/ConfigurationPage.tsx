@@ -17,7 +17,7 @@ export default function ConfigurationPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">Configuration</h1>
+        <h1 className="text-2xl font-semibold">پیکربندی</h1>
         <p className="text-sm text-muted-foreground">
           Server-reported configuration (GET /admin/config). Secrets are never displayed — the backend is responsible for redaction.
         </p>
@@ -39,8 +39,8 @@ export default function ConfigurationPage() {
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Configuration</CardTitle>
-            <CardDescription>{entries.length} entries reported by the server</CardDescription>
+            <CardTitle>پیکربندی جاری</CardTitle>
+            <CardDescription>{entries.length.toLocaleString("fa-IR")} مقدار</CardDescription>
           </CardHeader>
           <CardContent>
             <Table>

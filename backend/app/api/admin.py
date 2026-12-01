@@ -44,20 +44,26 @@ async def create_signup_invite(
 
     code = _new_invite_code()
     ttl = body.ttl_hours if body else 72
+    max_uses = body.max_uses if body else 1
     now = datetime.now(UTC)
     invite = SignupInvite(
         code_hash=_invite_code_hash(code),
         created_by=admin.id,
         expires_at=now + timedelta(hours=ttl),
+        max_uses=max_uses,
     )
     session.add(invite)
     await session.commit()
-    await record_audit(session, admin.id, "invite.created", "invite", {"invite_id": invite.id})
+    await record_audit(
+        session, admin.id, "invite.created", "invite", {"invite_id": invite.id, "max_uses": max_uses}
+    )
     return SignupInviteOut(
         id=invite.id,
         created_by=admin.id,
         created_at=now.isoformat(),
         expires_at=invite.expires_at.isoformat(),
+        used_count=0,
+        max_uses=max_uses,
         code=code,
     )
 
@@ -77,6 +83,8 @@ async def list_signup_invites(
             expires_at=i.expires_at.isoformat(),
             used_by=i.used_by,
             used_at=i.used_at.isoformat() if i.used_at else None,
+            used_count=i.used_count,
+            max_uses=i.max_uses,
         )
         for i in rows
     ]
@@ -91,7 +99,7 @@ async def revoke_signup_invite(
     invite = await session.get(SignupInvite, invite_id)
     if invite is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "invite_not_found")
-    if invite.used_by is not None:
+    if invite.used_count > 0:
         raise HTTPException(status.HTTP_410_GONE, "invite_already_used")
     await session.delete(invite)
     await session.commit()

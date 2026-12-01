@@ -20,7 +20,7 @@ export default function AuditLogsPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-2xl font-semibold">Audit logs</h1>
+        <h1 className="text-2xl font-semibold">گزارش حسابرسی</h1>
         <p className="text-sm text-muted-foreground">Administrative actions recorded by the backend (GET /admin/audit).</p>
       </div>
 
@@ -33,18 +33,18 @@ export default function AuditLogsPage() {
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>Entries</CardTitle>
-            <CardDescription>{logs.data?.length} entries returned by the server</CardDescription>
+            <CardTitle>رکوردها</CardTitle>
+            <CardDescription>{(logs.data?.length ?? 0).toLocaleString("fa-IR")} رکورد</CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Action</TableHead>
-                  <TableHead>Actor (admin)</TableHead>
-                  <TableHead>Target</TableHead>
-                  <TableHead>Detail</TableHead>
-                  <TableHead>Recorded</TableHead>
+                  <TableHead>اقدام</TableHead>
+                  <TableHead>انجام‌دهنده (مدیر)</TableHead>
+                  <TableHead>هدف</TableHead>
+                  <TableHead>جزئیات</TableHead>
+                  <TableHead>زمان ثبت</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>

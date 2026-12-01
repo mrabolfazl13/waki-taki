@@ -52,7 +52,7 @@ async def _consume_signup_invite(session: AsyncSession, code: str) -> SignupInvi
     now = datetime.now(UTC)
     if invite.expires_at.replace(tzinfo=UTC) < now:
         raise HTTPException(status.HTTP_410_GONE, "invite_expired")
-    if invite.used_by is not None:
+    if invite.used_count >= invite.max_uses:
         raise HTTPException(status.HTTP_410_GONE, "invite_already_used")
     return invite
 
@@ -113,8 +113,12 @@ async def register(
     session.add(user)
     if invite is not None:
         await session.flush()  # assign user.id before linking the invite
-        invite.used_by = user.id
+        invite.used_by = user.id  # last user (kept for compatibility)
         invite.used_at = utcnow()
+        invite.used_count = (invite.used_count or 0) + 1
+        from ..models import SignupInviteUse
+
+        session.add(SignupInviteUse(invite_id=invite.id, user_id=user.id, used_at=utcnow()))
     await session.commit()
     await record_security_event(session, "account.created", user_id=user.id)
     access, refresh, jti = _pair(user)

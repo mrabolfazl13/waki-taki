@@ -99,3 +99,37 @@ async def test_invites_admin_only(client: AsyncClient, invite_required):
         return
     r = await client.get("/api/v1/admin/invites", headers=auth_hdr(plain.json()))
     assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_multi_use_invite(client: AsyncClient, invite_required):
+    """One code can be redeemed by max_uses different people."""
+    admin = await register(client, "multiadmin")
+    h = auth_hdr(admin)
+    r = await client.post(
+        "/api/v1/admin/invites", headers=h, json={"ttl_hours": 24, "max_uses": 3}
+    )
+    assert r.status_code == 201, r.text
+    minted = r.json()
+    assert minted["max_uses"] == 3 and minted["used_count"] == 0
+    code = minted["code"]
+
+    for n in range(3):
+        rr = await client.post(
+            "/api/v1/auth/register",
+            json={"display_name": f"multiuser{n}", "password": "password123", "invite_code": code},
+        )
+        assert rr.status_code == 201, rr.text
+
+    # 4th use rejected
+    rr = await client.post(
+        "/api/v1/auth/register",
+        json={"display_name": "multiuser3", "password": "password123", "invite_code": code},
+    )
+    assert rr.status_code == 410 and rr.json()["detail"] == "invite_already_used"
+
+    # listing reflects usage
+    r = await client.get("/api/v1/admin/invites", headers=h)
+    row = next(i for i in r.json() if i["id"] == minted["id"])
+    assert row["used_count"] == 3 and row["max_uses"] == 3
+    assert row["used_by"]

@@ -70,7 +70,7 @@ export default function SystemSettingsPage() {
       <Header />
       <Card>
         <CardHeader>
-          <CardTitle>Settings</CardTitle>
+          <CardTitle>تنظیمات</CardTitle>
           <CardDescription>
             Persisted server-side; changes are audit-logged. {update.isPending ? "Saving…" : ""}
             {update.isError ? ` Save failed: ${update.error.message}` : ""}
@@ -80,8 +80,8 @@ export default function SystemSettingsPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Setting</TableHead>
-                <TableHead>Value</TableHead>
+                <TableHead>تنظیم</TableHead>
+                <TableHead>مقدار</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -117,7 +117,7 @@ export default function SystemSettingsPage() {
 function Header() {
   return (
     <div>
-      <h1 className="text-2xl font-semibold">System settings</h1>
+      <h1 className="text-2xl font-semibold">تنظیمات سیستم</h1>
       <p className="text-sm text-muted-foreground">
         Server-side settings reported by GET /admin/settings and edited via PUT /admin/settings.
       </p>
