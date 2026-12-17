@@ -71,25 +71,31 @@ class EnvelopeTransportImpl(
     }
 
     /** Pulls envelopes addressed to us (online mode), acks them, returns for processing. */
-    suspend fun fetchPending(channelId: ChannelId): Result<List<KeyEnvelope>> = try {
-        val remote = api.fetchKeyEnvelopes(channelId.value, ownDeviceId()).envelopes
-        val envelopes = remote.map {
-            KeyEnvelope(
-                channelId,
-                it.epoch,
-                DeviceId(it.sender_device_id),
-                DeviceId(ownDeviceId()),
-                java.util.Base64.getDecoder().decode(it.envelope_ciphertext),
-            )
+    suspend fun fetchPending(channelId: ChannelId): Result<List<KeyEnvelope>> {
+        // Local mode has no REST directory: the host relays `keys.envelope` frames
+        // over the socket and they arrive through [incoming]. Calling the API here
+        // would fail with 401 / connection refused and stall offline key exchange.
+        if (!isOnlineMode()) return Result.success(emptyList())
+        return try {
+            val remote = api.fetchKeyEnvelopes(channelId.value, ownDeviceId()).envelopes
+            val envelopes = remote.map {
+                KeyEnvelope(
+                    channelId,
+                    it.epoch,
+                    DeviceId(it.sender_device_id),
+                    DeviceId(ownDeviceId()),
+                    java.util.Base64.getDecoder().decode(it.envelope_ciphertext),
+                )
+            }
+            if (remote.isNotEmpty()) {
+                api.ackKeyEnvelopes(
+                    channelId.value,
+                    AckEnvelopesRequest(remote.map { it.envelope_id }),
+                )
+            }
+            Result.success(envelopes)
+        } catch (e: Exception) {
+            Result.failure(e)
         }
-        if (remote.isNotEmpty()) {
-            api.ackKeyEnvelopes(
-                channelId.value,
-                AckEnvelopesRequest(remote.map { it.envelope_id }),
-            )
-        }
-        Result.success(envelopes)
-    } catch (e: Exception) {
-        Result.failure(e)
     }
 }

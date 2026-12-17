@@ -38,6 +38,9 @@ class Conn:
     device_id: str | None = None
     channel_id: str | None = None
     epoch: int | None = None
+    # Mirrors the owner-controlled Channel.enabled gate; refreshed on join and
+    # on `channel.enabled` events fanned out by the REST toggle.
+    enabled: bool = False
     tasks: list = field(default_factory=list)
 
 
@@ -109,6 +112,14 @@ class Hub:
     async def _on_channel_event(self, channel_id: str, payload: str) -> None:
         event = json.loads(payload)
         revoked_device = event.get("device_id") if event.get("event") == "device_revoked" else None
+        if event.get("event") == "channel.enabled":
+            enabled = bool(event.get("enabled"))
+            for conn in list(self.conns.values()):
+                if conn.channel_id == channel_id:
+                    conn.enabled = enabled
+            if not enabled:
+                await floor.clear_channel(self.redis, channel_id)
+                await self._broadcast_floor_state(channel_id)
         for conn in list(self.conns.values()):
             if conn.channel_id != channel_id:
                 continue
@@ -157,6 +168,9 @@ class Hub:
             return
         if conn.channel_id is None or conn.device_id is None:
             await safe_send(conn.ws, {"type": "error", "data": {"code": "not_joined"}})
+            return
+        if not conn.enabled:
+            await safe_send(conn.ws, {"type": "error", "data": {"code": "channel_disabled"}})
             return
         epoch, sender_raw, seq = MEDIA_HEADER.unpack_from(data, 0)
         sender_hex = sender_raw.hex()
@@ -334,6 +348,7 @@ class Hub:
         conn.device_id = device_id
         conn.channel_id = channel_id
         conn.epoch = channel.epoch
+        conn.enabled = bool(channel.enabled)
         # A newer connection for the same device supersedes the old one; the
         # old socket's cleanup will skip presence/floor teardown.
         self.conns[device_id] = conn
@@ -350,7 +365,7 @@ class Hub:
             {
                 "type": "joined",
                 "data": {"channel_id": channel_id, "device_id": device_id, "epoch": channel.epoch,
-                         "present": members},
+                         "enabled": bool(channel.enabled), "present": members},
             },
         )
         await self._broadcast_floor_state(channel_id)
@@ -381,6 +396,15 @@ class Hub:
         device_id = conn.device_id or str(data.get("device_id", ""))
         if not device_id:
             await safe_send(conn.ws, {"type": "error", "data": {"code": "no_device"}})
+            return
+        if not conn.enabled:
+            await safe_send(
+                conn.ws,
+                {"type": "floor.denied", "data": {
+                    "channel_id": channel_id, "reason": "channel_disabled",
+                    "holder_device_id": None, "queue_position": None,
+                }},
+            )
             return
         is_admin = conn.role == "admin"
         if override and not is_admin:

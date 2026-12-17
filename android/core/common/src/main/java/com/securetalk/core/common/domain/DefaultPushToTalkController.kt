@@ -39,6 +39,7 @@ class DefaultPushToTalkController(
     private val ownDeviceId: DeviceId,
     private val requestTimeoutMs: Long = 3_000L,
     private val leaseRenewMarginMs: Long = 5_000L,
+    private val rejoinTimeoutMs: Long = 1_500L,
     private val eventBufferCapacity: Int = 64,
     scope: CoroutineScope? = null,
 ) : PushToTalkController {
@@ -77,7 +78,7 @@ class DefaultPushToTalkController(
         val generation = pressGeneration
         _floorState.value = FloorState.Requesting(channelId, System.currentTimeMillis())
 
-        val sendOk = transport.send(WsCommand.FloorRequest(channelId)).isSuccess
+        val sendOk = sendFloorRequestOrRecover(channelId)
         if (!sendOk) {
             _floorState.value = FloorState.Denied(channelId, "Transport unavailable")
             return Result.failure(IllegalStateException("Transport unavailable"))
@@ -122,6 +123,29 @@ class DefaultPushToTalkController(
             }
             else -> Result.failure(IllegalStateException("Unexpected event"))
         }
+    }
+
+    /**
+     * Sends floor.request, recovering once from a stale socket.
+     *
+     * The socket legitimately goes away (server restart, token expiry, app opened
+     * before login). Failing the press immediately with "Transport unavailable"
+     * turned a recoverable condition into "voice does not work", so we re-open the
+     * transport, wait for the re-`join` the server requires (§6), and retry once.
+     */
+    private suspend fun sendFloorRequestOrRecover(channelId: ChannelId): Boolean {
+        if (transport.send(WsCommand.FloorRequest(channelId)).isSuccess) return true
+
+        runCatching { transport.disconnect() }
+        if (transport.connect().isFailure) return false
+
+        // The server forgets the join with the old socket; `onOpen` re-sends it.
+        withTimeoutOrNull(rejoinTimeoutMs) {
+            transport.events.first { event ->
+                event is WsEvent.Joined && event.channelId == channelId
+            }
+        }
+        return transport.send(WsCommand.FloorRequest(channelId)).isSuccess
     }
 
     private suspend fun startTransmitting(channelId: ChannelId, leaseExpiresMs: Long) {

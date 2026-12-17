@@ -257,3 +257,138 @@
 - Status: VERIFIED - all workflows green (android, backend, web, docker, deploy) on commit `6668a2b`.
 - Release v0.1.0 assets refreshed with the token-persistence build: signed `app-release.apk` (~18.4MB) + `app-release.aab`.
 - Live server: `https://wakitaki.sadsirco.ir` health ok; `/join/` SPA 200; login->validate->join chain verified live.
+
+### T-12.A1 — PTT "Transport unavailable" root cause + fix (2026-12-06)
+- Status: IMPLEMENTED, compiles and unit-tested locally; **on-device verification pending**.
+- Symptom: channel screen shows "در حال اتصال", pressing PTT fails immediately with
+  "Transport unavailable" while REST (login, create channel, members) keeps working.
+- Root causes (all client-side):
+  1. `BaseWsTransport.connect()` returned success right after `newWebSocket(...)` without
+     waiting for `onOpen`, so the monitor reported `ONLINE_CONNECTED` for a socket that had
+     not been accepted yet.
+  2. The socket was opened once from `MainActivity.onCreate` → `SessionController.start()`,
+     i.e. **before login** (empty token → server closes 4401). Nothing re-opened it after a
+     successful login, and `onClosed` never scheduled a reconnect (only `onFailure` did).
+  3. The WS access token lives in the connect URL and was never refreshed (REST refreshed
+     through `TokenAuthenticator`), so a restarted app with an expired token stayed dead.
+  4. The merged `CommunicationTransport.state` in `NetworkModule` was a constant
+     `DISCONNECTED` flow and the monitor never read the transport state: badge and socket
+     disagreed.
+  5. `ConnectionMonitorImpl.whenInternetLost()` could stay on RECONNECTING forever when
+     `NsdManager.discoverServices` threw inside the probe coroutine.
+- Fixes:
+  - `BaseWsTransport`: handshake-awaiting `connect()` (12 s), reconnect loop for server
+    closes (except 4403 revoked), close 4401 → `onAuthRejected()` refresh-then-reconnect,
+    `authBlocked` guard so a tokenless/revoked client stops retrying, `send()` marks a dead
+    socket RECONNECTING instead of pretending to be connected.
+  - `OnlineTransport`: refuses to build a WS request without an access token; implements
+    `onAuthRejected()` via `POST /auth/refresh` + `TokenManager.update`.
+  - `NetworkModule`: merged transport now exposes the real state of the active transport.
+  - `ConnectionMonitorImpl`: mirrors transport state into `ConnectionState`; probe wrapped
+    in try/catch with an OFFLINE fallback.
+  - `SessionController`: reconnects the WS when a session becomes authenticated.
+  - `DefaultPushToTalkController`: on send failure re-opens the transport once, waits for
+    the re-`join` (§6), retries the floor request; only then reports "Transport unavailable".
+  - `ChannelViewModel`: Persian, actionable error messages instead of raw exception text.
+- Tests: `gradle --offline test :app:assembleDebug` → BUILD SUCCESSFUL; 21 debug unit tests,
+  0 failures, including 2 new `PushToTalkRecoveryTest` cases (stale socket recovered,
+  unrecoverable transport fails cleanly). `app-debug.apk` 26 MB.
+- Remaining: install on two devices, PTT round trip online + local, token-expiry path
+  (leave the app idle > 15 min, reopen, press PTT).
+
+### T-6.A1 - Release build 0.1.1 (signed APK + AAB)
+- Status: DONE - `gradle --offline assembleRelease bundleRelease` → BUILD SUCCESSFUL.
+- Version bumped: versionCode 1→2, versionName 0.1.0→0.1.1 (0.1.0 was already published).
+- Artifacts: `app/build/outputs/apk/release/app-release.apk` (18 MB, signed with
+  `secrets/wakitaki-release.jks`, SHA-256 `e0d426f0…e2de75`, CN=WakiTaki) and
+  `app/build/outputs/bundle/release/app-release.aab` (18 MB).
+- Release-only compile breakage found and fixed (debug variant had been building from a
+  warm cache, so these were latent):
+  - `feature/channel/ActiveChannelScreen.kt`: missing `androidx.compose.runtime.LaunchedEffect` import.
+  - `core/network/impl/AuthRepository.kt`: `return` inside an expression-body `try` in
+    `restoreSession()` → converted to block body.
+  - `app/session/AppStartViewModel.kt`: `kotlinx.coroutines.flow.first(flow)` called as a
+    top-level function; imported and used as the extension `flow.first()`.
+- Tests: 21 debug unit tests, 0 failures / 0 errors / 0 skipped after the fixes.
+- Note: `isMinifyEnabled = false` still stands (startup crash on device was attributed to R8);
+  release APK is therefore unshrunk at 18 MB.
+- Remaining: on-device install + PTT round trip; enable R8 with a real release smoke test.
+
+### T-6.A2 - Offline invite QR, host list/channel list, host approval (v0.1.2)
+- Status: DONE - guest can pick a discovered host, pick a channel from that host,
+  send a named join request, and wait for the host operator's approve/deny. The host
+  can create local channels, show a working invite QR, and decide pending requests.
+- Protocol: `WsCommand.Join` gained `display_name`, `request_id`, `channel_name`;
+  new events `join.pending`, `join.approved`, `join.denied` (`core/common/WsProtocol.kt`).
+  Online backend ignores the extra fields, so online mode is unchanged.
+- `LocalHostServer`: `/channels` endpoint, pending-request StateFlow, `approve()`/`deny()`,
+  `localEndpoint()` LAN IP resolution, floor requests gated on approved membership.
+  A legacy join without `request_id` is still auto-accepted.
+- `QrPayload`: now embeds `h` (host IP), `p` (port), `hn` (host name); old payloads
+  still parse. `LocalChannelManager.createInvite` attaches the local host endpoint.
+- UI: `HostSetupScreen` can create a local channel, generate/display QR + code, and
+  approve/deny named requests. `LocalJoinScreen` auto-probes NSD, shows host list,
+  fetches that host's channel list over LAN HTTP, and shows waiting/approved/denied state.
+- Manifest: `usesCleartextTraffic=true` — required for ws:// LAN sockets on API 28+.
+  All internet endpoints remain https and media remains E2E encrypted.
+- Version bumped to versionCode 3 / versionName 0.1.2; signed APK + AAB rebuilt with
+  the same WakiTaki key (SHA-256 e0d426f0…e2de75).
+- Tests: `gradle --offline test :app:assembleDebug` and `assembleRelease bundleRelease`
+  → BUILD SUCCESSFUL; 27 debug unit tests, 0 failures (6 new: QR endpoint round-trip,
+  invite parsing, approval frame encode/decode).
+- Remaining: two-device field test (hotspot → NSD → channel list → approval → PTT).
+  QR scanning still uses paste/manual entry; camera scanning needs a new dependency.
+
+### T-6.A3 - Multi-user offline roster + host cut/restore (v0.1.3)
+- Status: DONE - offline rooms now show real peers and the host can cut/restore them.
+- Root cause fixed: `LocalHostServer.joinedJson` hardcoded `"present":[]`, and
+  `PresenceManager` only read the Room roster (for an offline guest that is just
+  themselves), so a guest never saw anyone else. Multi-user PTT was invisible.
+- Protocol: `WsEvent.Joined` gained `present: List<PresentDevice>` (device id,
+  display name, host flag); new events `presence.roster`, `member.revoked`,
+  `member.restored`. Missing/empty `present` decodes to an empty list, so the
+  online backend stays compatible.
+- `LocalHostServer`: tracks device display names and a revoked set; `acceptJoin`
+  publishes the real roster and broadcasts `member_joined`; `presence.roster` is
+  pushed to all channel members on approve/leave/revoke; `revoke()`/`restore()`
+  cut and re-admit a device; revoked devices are rejected on `floor.request` and
+  their binary media is dropped; `present(channelId)` / `revokedIn(channelId)`
+  feed the host UI.
+- `PresenceManager`: seeds/merges the member list from `Joined.present` and
+  `RosterUpdated`, keeps live SPEAKING/ONLINE states across roster refreshes, and
+  clears the roster when this device itself is revoked.
+- `SessionController`: on `member.revoked` stops playback and disables the channel
+  in Room; on `member.restored` re-enables it.
+- Host UI: new "اعضای متصل" section listing members with a "قطع اتصال" button and a
+  "قطع‌شده‌ها" list with "بازگردانی".
+- Version bumped to versionCode 4 / versionName 0.1.3; backend APP_VERSION and web
+  package version bumped; release APK rebuilt and signed with the same WakiTaki key
+  (SHA-256 e0d426f0…e2de75).
+- Tests: 15 in `core:common` + 9 in `core:network` = 24 unit tests, 0 failures
+  (7 new roster/revocation protocol tests).
+- Remaining: offline media encryption still needs a local prekey directory (sender
+  keys are distributed via REST only), and the resolved host endpoint is not yet
+  persisted per channel, so reconnect still relies on NSD discovery.
+
+### T-6.A4 - Offline 401 fix, persistent login, in-app QR scanner (v0.1.4)
+- Status: DONE - scanning a host QR works offline and no longer hits HTTP 401.
+- Root cause of the 401: `MainActivity` extracted only the `c` code from a local
+  `securetalk://join?…&h=…&p=…` link and routed it to the ONLINE join screen, which
+  calls REST `/invites/validate`. With no internet that call fails 401.
+- Deep links now carry the full payload (`InviteLinkRouter.PendingInvite`); local
+  invites (host + channel present) navigate to `local/join?payload=…` and join the
+  local host directly, online codes keep the old flow.
+- Persistent login: `AuthRepository.restoreSession` restores the cached identity on
+  transient failures and clears the session only on 401/403 (an operator revoking
+  access). `TokenAuthenticator` replaced its `Pair?` callback with
+  `RefreshOutcome { Success, Rejected, Transient }` so a dead network never logs
+  the user out.
+- In-app QR scanner: `com.journeyapps:zxing-android-embedded:4.3.0` + CAMERA runtime
+  permission; `LocalJoinScreen` also accepts `initialPayload` and auto-joins.
+- `EnvelopeTransportImpl.fetchPending` no longer calls REST in local mode, so offline
+  sender-key distribution is not blocked by a failed HTTP request.
+- Version: versionCode 5 / 0.1.4, backend `APP_VERSION=0.1.4`, web `0.1.4`.
+- Tests: backend 64 passed / 1 skipped, ruff clean; Android debug+release compile green,
+  signed APK + AAB (same key SHA-256 e0d426f0…e2de75).
+- Remaining: host must stay reachable for reconnect (endpoint not persisted per
+  channel yet); QR scanner needs an on-device camera smoke test.

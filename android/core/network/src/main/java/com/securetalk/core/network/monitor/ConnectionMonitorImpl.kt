@@ -10,6 +10,7 @@ import com.securetalk.core.common.domain.ConnectionTransition
 import com.securetalk.core.common.domain.SecureSessionManager
 import com.securetalk.core.common.model.ConnectionState
 import com.securetalk.core.common.model.LocalHostInfo
+import com.securetalk.core.common.model.TransportState
 import com.securetalk.core.network.nsd.NsdDiscovery
 import com.securetalk.core.network.transport.LocalTransport
 import com.securetalk.core.network.transport.OnlineTransport
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -89,7 +91,34 @@ class ConnectionMonitorImpl(
     override suspend fun start() {
         if (!running.compareAndSet(false, true)) return
         registerCallback()
+        observeTransportState()
         connectTransport()
+    }
+
+    /**
+     * The monitor used to publish its own opinion of connectivity without ever
+     * looking at the socket. The badge could therefore read "connected" while the
+     * WebSocket was dead (PTT -> "Transport unavailable"). Mirror the real state.
+     */
+    private fun observeTransportState() {
+        scope.launch {
+            onlineTransport.state.collect { transportState ->
+                if (mode != Mode.ONLINE) return@collect
+                when (transportState) {
+                    TransportState.CONNECTED ->
+                        if (_state.value != ConnectionState.ONLINE_CONNECTED) {
+                            setState(ConnectionState.ONLINE_CONNECTED)
+                        }
+                    TransportState.RECONNECTING ->
+                        if (_state.value == ConnectionState.ONLINE_CONNECTED ||
+                            _state.value == ConnectionState.DEGRADED
+                        ) {
+                            setState(ConnectionState.RECONNECTING)
+                        }
+                    else -> Unit
+                }
+            }
+        }
     }
 
     override suspend fun stop() {
@@ -139,18 +168,24 @@ class ConnectionMonitorImpl(
         when (mode) {
             Mode.ONLINE -> scope.launch {
                 setState(ConnectionState.RECONNECTING)
-                probeLocalHosts()
-                if (_localHosts.value.isNotEmpty()) {
-                    // Do NOT enter LOCAL_AVAILABLE here: discovery is not consent.
-                    // Stay RECONNECTING until the user confirms the switch (§8).
-                    val decision = ConnectionTransition.RequiresUserDecision(
-                        reason = "Internet connection lost. Local SecureTalk hosts found nearby — switch to offline mode? (security sessions will be re-established)",
-                        localHosts = _localHosts.value,
-                    )
-                    _pendingDecision.value = decision
-                    _transitions.tryEmit(decision)
-                } else {
-                    setState(ConnectionState.OFFLINE)
+                try {
+                    probeLocalHosts()
+                    if (_localHosts.value.isNotEmpty()) {
+                        // Do NOT enter LOCAL_AVAILABLE here: discovery is not consent.
+                        // Stay RECONNECTING until the user confirms the switch (§8).
+                        val decision = ConnectionTransition.RequiresUserDecision(
+                            reason = "Internet connection lost. Local SecureTalk hosts found nearby — switch to offline mode? (security sessions will be re-established)",
+                            localHosts = _localHosts.value,
+                        )
+                        _pendingDecision.value = decision
+                        _transitions.tryEmit(decision)
+                    } else {
+                        setState(ConnectionState.OFFLINE)
+                    }
+                } catch (e: Exception) {
+                    // NSD can throw ("listener already in use"); never leave the UI
+                    // stuck on "connecting" because a probe crashed.
+                    if (_state.value == ConnectionState.RECONNECTING) setState(ConnectionState.OFFLINE)
                 }
             }
             Mode.LOCAL -> setState(ConnectionState.DEGRADED)
@@ -158,7 +193,11 @@ class ConnectionMonitorImpl(
     }
 
     override suspend fun probeLocalHosts() {
-        _localHosts.value = nsd.discover(5_000)
+        _localHosts.value = try {
+            nsd.discover(5_000)
+        } catch (e: Exception) {
+            emptyList()
+        }
     }
 
     override suspend fun confirmSwitchToLocal(host: LocalHostInfo): Result<Unit> {

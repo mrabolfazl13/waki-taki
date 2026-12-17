@@ -126,6 +126,11 @@ async def setup_channel(client, owner_name="alice", member_names=()) -> dict:
     r = await client.post("/api/v1/channels", headers=h, json={"name": f"chan-{owner_name}"})
     assert r.status_code == 201, r.text
     channel_id = r.json()["id"]
+    # Channels start closed; PTT tests need the owner to turn it on.
+    r = await client.patch(
+        f"/api/v1/channels/{channel_id}", headers=h, json={"enabled": True}
+    )
+    assert r.status_code == 200, r.text
     r = await client.post(f"/api/v1/channels/{channel_id}/invites", headers=h)
     invite = r.json()["invite_code"]
     members = {"owner": owner, "channel_id": channel_id, "invite": invite}

@@ -20,7 +20,7 @@ import com.securetalk.core.database.entity.MemberEntity
         DeviceEntity::class,
         IdentityEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class SecureTalkDatabase : RoomDatabase() {

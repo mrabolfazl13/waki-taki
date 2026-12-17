@@ -5,6 +5,7 @@ import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.ChannelInfo
 import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.InvitePayload
+import com.securetalk.core.common.model.LocalHostInfo
 import com.securetalk.core.common.model.Member
 import com.securetalk.core.common.model.MemberRole
 import com.securetalk.core.common.model.UserId
@@ -28,6 +29,8 @@ class LocalChannelManager(
     private val ownUserId: () -> String,
     private val ownDisplayName: () -> String,
     private val ownDeviceId: () -> String,
+    /** Present only on the host device; makes the QR usable without NSD. */
+    private val hostEndpoint: () -> LocalHostInfo? = { null },
 ) : ChannelManager {
 
     override val channels: Flow<List<ChannelInfo>> = channelDao.observeAll().map { list ->
@@ -35,6 +38,9 @@ class LocalChannelManager(
     }
 
     override suspend fun refresh(): Result<Unit> = Result.success(Unit) // Room is the source of truth locally
+
+    /** Identity presented to a local host operator when asking to join. */
+    fun displayName(): String = ownDisplayName().ifBlank { "مهمان" }
 
     override suspend fun createChannel(name: String): Result<ChannelInfo> {
         val id = UUID.randomUUID().toString()
@@ -90,11 +96,26 @@ class LocalChannelManager(
         val channel = channelDao.get(id.value)
             ?: return Result.failure(IllegalArgumentException("Channel not found"))
         val code = UUID.randomUUID().toString().substring(0, 8).uppercase()
-        val payload = QrPayload.encode(code, id.value, channel.name)
+        val endpoint = hostEndpoint()
+        val payload = QrPayload.encode(
+            code = code,
+            channelId = id.value,
+            channelName = channel.name,
+            host = endpoint?.address,
+            port = endpoint?.port,
+            hostName = endpoint?.hostName,
+        )
         return Result.success(InvitePayload(code, payload))
     }
 
     override suspend fun validateInvite(code: String): Result<Boolean> = Result.success(code.isNotBlank())
+
+    override suspend fun setChannelEnabled(id: ChannelId, enabled: Boolean): Result<Unit> = try {
+        channelDao.updateEnabled(id.value, enabled)
+        Result.success(Unit)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
 
     override suspend fun members(id: ChannelId): Result<List<Member>> = try {
         Result.success(
@@ -114,18 +135,28 @@ class LocalChannelManager(
     }
 
     private fun ChannelEntity.toInfo() =
-        ChannelInfo(ChannelId(id), name, memberCount, isLocal, epoch, isOwner)
+        ChannelInfo(ChannelId(id), name, memberCount, isLocal, epoch, isOwner, enabled)
 }
 
 /** QR payload encoding/parsing (ZXing renders it; format defined here). */
 object QrPayload {
     private const val PREFIX = "securetalk://join"
 
-    fun encode(code: String, channelId: String?, channelName: String?): String {
+    fun encode(
+        code: String,
+        channelId: String?,
+        channelName: String?,
+        host: String? = null,
+        port: Int? = null,
+        hostName: String? = null,
+    ): String {
         val params = buildList {
             add("c=$code")
             channelId?.let { add("ch=$it") }
             channelName?.let { add("n=${java.net.URLEncoder.encode(it, "UTF-8")}") }
+            host?.let { add("h=$it") }
+            port?.let { add("p=$it") }
+            hostName?.let { add("hn=${java.net.URLEncoder.encode(it, "UTF-8")}") }
         }
         return "$PREFIX?${params.joinToString("&")}"
     }
@@ -138,8 +169,22 @@ object QrPayload {
             if (idx <= 0) null else it.substring(0, idx) to java.net.URLDecoder.decode(it.substring(idx + 1), "UTF-8")
         }.toMap()
         val code = params["c"] ?: return null
-        return ParsedInvite(code, params["ch"], params["n"])
+        return ParsedInvite(
+            code = code,
+            channelId = params["ch"],
+            channelName = params["n"],
+            host = params["h"],
+            port = params["p"]?.toIntOrNull(),
+            hostName = params["hn"],
+        )
     }
 
-    data class ParsedInvite(val code: String, val channelId: String?, val channelName: String?)
+    data class ParsedInvite(
+        val code: String,
+        val channelId: String?,
+        val channelName: String?,
+        val host: String? = null,
+        val port: Int? = null,
+        val hostName: String? = null,
+    )
 }

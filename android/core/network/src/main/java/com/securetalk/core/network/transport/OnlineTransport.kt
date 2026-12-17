@@ -4,6 +4,7 @@ import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.KeyEnvelope
 import com.securetalk.core.network.api.DistributeKeysRequest
 import com.securetalk.core.network.api.EnvelopeDto
+import com.securetalk.core.network.api.RefreshRequest
 import com.securetalk.core.network.api.SecureTalkApi
 import com.securetalk.core.network.auth.TokenManager
 import kotlinx.coroutines.CoroutineScope
@@ -30,6 +31,10 @@ class OnlineTransport(
     }
 
     override fun buildRequest(): Request {
+        // No token yet (app opened on the login screen): do not open a socket that the
+        // server would immediately close with 4401, and do not retry it in a loop.
+        val token = tokens.accessToken
+        check(!token.isNullOrBlank()) { "no access token yet" }
         // baseUrl is the server origin (no /api/v1); append the WS path exactly once.
         val httpUrl = baseUrl.trimEnd('/').toHttpUrl()
         val wsUrl = httpUrl.newBuilder()
@@ -37,9 +42,21 @@ class OnlineTransport(
             .addPathSegment("api")
             .addPathSegment("v1")
             .addPathSegment("ws")
-            .addQueryParameter("token", tokens.accessToken ?: "")
+            .addQueryParameter("token", token)
             .build()
         return Request.Builder().url(wsUrl).build()
+    }
+
+    /**
+     * The server closed the socket with 4401 (access token rejected). Refresh the
+     * pair once — REST keeps working through the authenticator, but the WS token
+     * lives in the connect URL and would otherwise stay stale forever.
+     */
+    override suspend fun onAuthRejected(): Boolean {
+        val refresh = tokens.refreshToken ?: return false
+        val pair = runCatching { api.refresh(RefreshRequest(refresh)) }.getOrNull() ?: return false
+        tokens.update(pair.access_token, pair.refresh_token, pair.expires_in)
+        return true
     }
 
     override suspend fun sendKeyEnvelope(envelope: KeyEnvelope): Result<Unit> = try {

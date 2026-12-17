@@ -1,8 +1,13 @@
 package com.securetalk.app.navigation
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
@@ -11,6 +16,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.securetalk.app.navigation.InviteLinkRouter
+import com.securetalk.app.session.AppStartViewModel
 import com.securetalk.app.session.SessionController
 import com.securetalk.app.service.PttSessionService
 import com.securetalk.feature.authentication.DeviceVerificationScreen
@@ -53,7 +59,11 @@ object Routes {
     const val MEMBERS = "channel/{channelId}/members"
     const val HOST_SETUP = "local/host"
     const val HOTSPOT_GUIDE = "local/hotspot"
-    const val LOCAL_JOIN = "local/join"
+    const val LOCAL_JOIN = "local/join?payload={payload}"
+
+    /** Builds the local-join route; an empty payload just opens the screen. */
+    fun localJoin(payload: String = ""): String =
+        "local/join?payload=" + android.net.Uri.encode(payload)
     const val SECURITY = "security"
     const val KEY_VERIFY = "security/verify?fp={fp}"
     const val SETTINGS = "settings"
@@ -73,10 +83,20 @@ fun SecureTalkApp(
     startController: SessionController? = null,
 ) {
     val context = LocalContext.current
+    val appStart: AppStartViewModel = hiltViewModel()
+    val startDestination by appStart.startDestination.collectAsState()
+
+    if (startDestination == null) {
+        // One /auth/me round-trip: no login screen flash for a persisted session.
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
 
     NavHost(
         navController = navController,
-        startDestination = Routes.WELCOME,
+        startDestination = startDestination!!,
         enterTransition = {
             androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)) +
                 androidx.compose.animation.slideInHorizontally(
@@ -130,15 +150,27 @@ fun SecureTalkApp(
 
         // ---- home (1) ---------------------------------------------------------------------
         composable(Routes.HOME) {
-            // Deep-linked invitation codes jump straight into the join flow
-            // (works for cold start and while the app is already on Home).
+            // Deep-linked invitations jump straight into the right flow: local invites
+            // (QR with host/port) go offline, plain codes go to the online join screen.
             androidx.compose.runtime.LaunchedEffect(Unit) {
-                InviteLinkRouter.pending.collect { code ->
-                    if (code != null) {
+                InviteLinkRouter.pending.collect { invite ->
+                    if (invite != null) {
                         InviteLinkRouter.consume()
-                        navController.navigate(
-                            Routes.JOIN_CHANNEL.replace("{code}", android.net.Uri.encode(code)),
-                        )
+                        if (invite.isLocal) {
+                            navController.navigate(
+                                Routes.LOCAL_JOIN.replace(
+                                    "{payload}",
+                                    android.net.Uri.encode(invite.raw),
+                                ),
+                            )
+                        } else {
+                            navController.navigate(
+                                Routes.JOIN_CHANNEL.replace(
+                                    "{code}",
+                                    android.net.Uri.encode(invite.code ?: invite.raw),
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -224,14 +256,20 @@ fun SecureTalkApp(
                 onStartService = { LocalHostService.start(context) },
                 onStopService = { LocalHostService.stop(context) },
                 onGoHotspot = { navController.navigate(Routes.HOTSPOT_GUIDE) },
-                onGoJoin = { navController.navigate(Routes.LOCAL_JOIN) },
+                onGoJoin = { navController.navigate(Routes.localJoin()) },
             )
         }
         composable(Routes.HOTSPOT_GUIDE) {
             HotspotGuideScreen(onBack = { navController.popBackStack() })
         }
-        composable(Routes.LOCAL_JOIN) {
-            LocalJoinScreen(onJoined = { navController.navigate(Routes.HOME) })
+        composable(
+            Routes.LOCAL_JOIN,
+            arguments = listOf(navArgument("payload") { defaultValue = "" }),
+        ) { entry ->
+            LocalJoinScreen(
+                initialPayload = entry.arguments?.getString("payload").orEmpty(),
+                onJoined = { navController.navigate(Routes.HOME) },
+            )
         }
 
         // ---- security (2) -------------------------------------------------------------------------

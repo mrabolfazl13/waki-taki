@@ -16,8 +16,10 @@ from ..core.config import get_settings
 from ..core.flags import effective_flags
 from ..core.ratelimit import check_rate_limit
 from ..deps import get_current_user, get_db, get_redis, record_security_event
+from ..floor_control import service as floor
 from ..models import Channel, Device, Invite, MemberRole, Membership, Role, User, utcnow
 from ..schemas import (
+    ChannelEnabledIn,
     ChannelIn,
     ChannelOut,
     InviteOut,
@@ -51,20 +53,34 @@ async def _member_count(session: AsyncSession, channel_id: str) -> int:
     )
 
 
+def _channel_out(channel: Channel, count: int, is_owner: bool) -> ChannelOut:
+    return ChannelOut(
+        id=channel.id,
+        name=channel.name,
+        owner_id=channel.owner_id,
+        epoch=channel.epoch,
+        member_count=count,
+        is_owner=is_owner,
+        enabled=bool(channel.enabled),
+        created_at=int(channel.created_at.timestamp() * 1000) if channel.created_at else 0,
+    )
+
+
 @router.post("", response_model=ChannelOut, status_code=201)
 async def create_channel(
     body: ChannelIn,
     user: User = Depends(get_current_user),
     session: AsyncSession = Depends(get_db),
 ) -> ChannelOut:
-    channel = Channel(name=body.name, owner_id=user.id, epoch=1)
+    # New channels start closed (§PTT gate): the owner turns PTT on explicitly.
+    channel = Channel(name=body.name, owner_id=user.id, epoch=1, enabled=False)
     session.add(channel)
     await session.flush()
     session.add(
         Membership(channel_id=channel.id, user_id=user.id, role=MemberRole.ADMIN)
     )
     await session.commit()
-    return ChannelOut(id=channel.id, name=channel.name, owner_id=channel.owner_id, epoch=channel.epoch, member_count=1, is_owner=True, created_at=int(channel.created_at.timestamp() * 1000) if channel.created_at else 0)
+    return _channel_out(channel, 1, True)
 
 
 @router.get("", response_model=list[ChannelOut])
@@ -79,14 +95,10 @@ async def list_channels(
     out: list[ChannelOut] = []
     for channel, membership in rows:
         out.append(
-            ChannelOut(
-                id=channel.id,
-                name=channel.name,
-                owner_id=channel.owner_id,
-                epoch=channel.epoch,
-                member_count=await _member_count(session, channel.id),
-                is_owner=channel.owner_id == user.id,
-                created_at=int(channel.created_at.timestamp() * 1000) if channel.created_at else 0,
+            _channel_out(
+                channel,
+                await _member_count(session, channel.id),
+                channel.owner_id == user.id,
             )
         )
     return out
@@ -106,6 +118,43 @@ async def delete_channel(
     channel.deleted_at = utcnow()
     await session.commit()
     await record_security_event(session, "channel.deleted", channel_id=channel_id, user_id=user.id)
+
+
+@router.patch("/{channel_id}", response_model=ChannelOut)
+async def set_channel_enabled(
+    channel_id: str,
+    body: ChannelEnabledIn,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db),
+    redis=Depends(get_redis),
+) -> ChannelOut:
+    """Owner-only PTT gate. Turning a channel off revokes the floor immediately."""
+    channel = await session.get(Channel, channel_id)
+    if channel is None or channel.deleted_at is not None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "channel_not_found")
+    if channel.owner_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "owner_required")
+    if bool(channel.enabled) != body.enabled:
+        channel.enabled = body.enabled
+        await session.commit()
+        if not body.enabled:
+            # No one may keep/hold the floor while the channel is closed.
+            await floor.clear_channel(redis, channel_id)
+        await redis.publish(
+            f"events:{channel_id}",
+            json.dumps({
+                "channel_id": channel_id,
+                "event": "channel.enabled",
+                "enabled": body.enabled,
+            }),
+        )
+        await record_security_event(
+            session,
+            "channel.enabled" if body.enabled else "channel.disabled",
+            channel_id=channel_id,
+            user_id=user.id,
+        )
+    return _channel_out(channel, await _member_count(session, channel_id), True)
 
 
 @router.post("/{channel_id}/join", response_model=ChannelOut)
@@ -130,10 +179,7 @@ async def join_channel(
     )
     if existing is not None:
         count = await _member_count(session, channel_id)
-        return ChannelOut(
-            id=channel.id, name=channel.name, owner_id=channel.owner_id, epoch=channel.epoch,
-            member_count=count, is_owner=channel.owner_id == user.id,
-        )
+        return _channel_out(channel, count, channel.owner_id == user.id)
     # Hash comparison (timing-safe) against stored code hashes.
     invite = None
     candidates = await session.scalars(
@@ -164,10 +210,7 @@ async def join_channel(
         f"events:{channel_id}",
         json.dumps({"channel_id": channel_id, "event": "member_joined", "user_id": user.id}),
     )
-    return ChannelOut(
-        id=channel.id, name=channel.name, owner_id=channel.owner_id, epoch=channel.epoch,
-        member_count=count + 1, is_owner=False,
-    )
+    return _channel_out(channel, count + 1, channel.owner_id == user.id)
 
 
 @router.get("/{channel_id}/members")

@@ -48,9 +48,16 @@ class MainActivity : ComponentActivity() {
         handleInviteIntent(intent)
     }
 
-    /** Extracts the invite code from https://…/join/CODE or securetalk://join?c=CODE. */
+    /**
+     * Extracts the invitation from https://…/join/CODE or securetalk://join?…
+     *
+     * The FULL payload is forwarded, not just the code: a local (offline) invite
+     * carries `h`/`p`/`ch`, and dropping them routes the user into the online join
+     * flow, which calls REST and returns HTTP 401 with no internet.
+     */
     private fun handleInviteIntent(intent: android.content.Intent = getIntent()) {
         val data = intent.data ?: return
+        val raw = data.toString()
         val code: String? = when {
             data.host == "join" && data.scheme == "securetalk" ->
                 data.getQueryParameter("c")
@@ -59,7 +66,12 @@ class MainActivity : ComponentActivity() {
             else -> null
         }
         if (!code.isNullOrBlank()) {
-            InviteLinkRouter.onInviteCode(code.trim())
+            // Local invites keep host/port so the offline screen can join directly.
+            if (data.scheme == "securetalk" && !data.getQueryParameter("h").isNullOrBlank()) {
+                InviteLinkRouter.onInvite(raw)
+            } else {
+                InviteLinkRouter.onInviteCode(code.trim())
+            }
         }
     }
 }

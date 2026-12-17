@@ -20,6 +20,10 @@ settings = get_settings()
 setup_logging(settings.log_level)
 log = logging.getLogger("securetalk.main")
 
+# Product-wide release version. Keep in sync with CHANGELOG.md, web/package.json
+# and android/app/build.gradle.kts (versionName). See CHANGELOG.md for the rule.
+APP_VERSION = "0.1.4"
+
 
 def _assert_prod_settings() -> None:
     """Fail closed when a production deployment keeps developer defaults."""
@@ -95,7 +99,7 @@ def create_app() -> FastAPI:
         await redis.close()
         await engine.dispose()
 
-    app = FastAPI(title=settings.app_name, lifespan=lifespan)
+    app = FastAPI(title=settings.app_name, version=APP_VERSION, lifespan=lifespan)
     @app.middleware("http")
     async def _observe_requests(request: Request, call_next):
         from .api.metrics import observe_request
@@ -112,7 +116,7 @@ def create_app() -> FastAPI:
             CORSMiddleware,
             allow_origins=origins,
             allow_credentials=True,
-            allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
             allow_headers=["Authorization", "Content-Type"],
         )
     app.include_router(health.router)

@@ -134,6 +134,9 @@ async def run(args: argparse.Namespace) -> dict:
         r.raise_for_status()
         channel = r.json()
         cid = channel["id"]
+        # PTT gate: new channels start closed until the owner opens them.
+        r = await client.patch(f"/api/v1/channels/{cid}", headers=owner_h, json={"enabled": True})
+        r.raise_for_status()
         r = await client.post(f"/api/v1/channels/{cid}/invites", headers=owner_h)
         r.raise_for_status()
         invite = r.json()["invite_code"]

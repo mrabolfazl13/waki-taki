@@ -14,6 +14,7 @@ import com.securetalk.core.database.dao.MemberDao
 import com.securetalk.core.database.entity.ChannelEntity
 import com.securetalk.core.database.entity.MemberEntity
 import com.securetalk.core.network.api.SecureTalkApi
+import com.securetalk.core.network.api.ChannelEnabledRequest
 import com.securetalk.core.network.api.CreateChannelRequest
 import com.securetalk.core.network.api.JoinRequest
 import com.securetalk.core.network.api.ValidateInviteRequest
@@ -58,6 +59,7 @@ class ChannelManagerImpl(
                     epoch = it.epoch,
                     isOwner = it.owner_id == ownUserId(),
                     lastActiveAt = System.currentTimeMillis(),
+                    enabled = it.enabled,
                 )
             },
         )
@@ -75,9 +77,14 @@ class ChannelManagerImpl(
             isLocal = false,
             epoch = created.epoch,
             isOwner = created.owner_id == ownUserId(),
+            enabled = created.enabled,
         )
         channelDao.upsert(
-            ChannelEntity(info.id.value, info.name, info.memberCount, false, info.epoch, info.isOwner, System.currentTimeMillis()),
+            ChannelEntity(
+                id = info.id.value, name = info.name, memberCount = info.memberCount,
+                isLocal = false, epoch = info.epoch, isOwner = info.isOwner,
+                lastActiveAt = System.currentTimeMillis(), enabled = info.enabled,
+            ),
         )
         Result.success(info)
     } catch (e: Exception) {
@@ -94,9 +101,16 @@ class ChannelManagerImpl(
             val channelId = validated.channel_id
                 ?: return Result.failure(IllegalArgumentException("Invite missing channel"))
             val joined = api.joinChannel(channelId, JoinRequest(inviteCode))
-            val info = ChannelInfo(ChannelId(joined.id), joined.name, joined.member_count, false, joined.epoch, false)
+            val info = ChannelInfo(
+                ChannelId(joined.id), joined.name, joined.member_count, false,
+                joined.epoch, joined.owner_id == ownUserId(), joined.enabled,
+            )
             channelDao.upsert(
-                ChannelEntity(info.id.value, info.name, info.memberCount, false, info.epoch, info.isOwner, System.currentTimeMillis()),
+                ChannelEntity(
+                    id = info.id.value, name = info.name, memberCount = info.memberCount,
+                    isLocal = false, epoch = info.epoch, isOwner = info.isOwner,
+                    lastActiveAt = System.currentTimeMillis(), enabled = info.enabled,
+                ),
             )
             Result.success(info)
         } catch (e: Exception) {
@@ -135,6 +149,14 @@ class ChannelManagerImpl(
 
     override suspend fun validateInvite(code: String): Result<Boolean> = try {
         Result.success(api.validateInvite(ValidateInviteRequest(code)).valid)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
+    override suspend fun setChannelEnabled(id: ChannelId, enabled: Boolean): Result<Unit> = try {
+        val updated = api.setChannelEnabled(id.value, ChannelEnabledRequest(enabled))
+        channelDao.updateEnabled(id.value, updated.enabled)
+        Result.success(Unit)
     } catch (e: Exception) {
         Result.failure(e)
     }
@@ -186,6 +208,7 @@ class ChannelManagerImpl(
         isLocal = isLocal,
         epoch = epoch,
         isOwner = isOwner,
+        enabled = enabled,
     )
 
     companion object {

@@ -20,6 +20,7 @@ tink = "1.12.0"
 bouncycastle = "1.78.1"
 ktor = "2.3.12"
 zxing = "3.5.3"
+zxingEmbedded = "4.3.0"
 junit = "4.13.2"
 androidxJunit = "1.2.1"
 
@@ -64,6 +65,7 @@ ktor-server-cio = { group = "io.ktor", name = "ktor-server-cio", version.ref = "
 ktor-server-websockets = { group = "io.ktor", name = "ktor-server-websockets", version.ref = "ktor" }
 
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
+zxing-embedded = { group = "com.journeyapps", name = "zxing-android-embedded", version.ref = "zxingEmbedded" }
 
 junit = { group = "junit", name = "junit", version.ref = "junit" }
 androidx-junit = { group = "androidx.test.ext", name = "junit", version.ref = "androidxJunit" }

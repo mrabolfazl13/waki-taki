@@ -33,6 +33,8 @@ dependencies {
     implementation(project(":core:network"))
     implementation(project(":core:audio"))
     implementation(libs.zxing.core)
+    // In-app QR capture (Camera + ZXing): no external scanner app, no clipboard.
+    implementation(libs.zxing.embedded)
 
     implementation(libs.hilt.android)
     ksp(libs.hilt.compiler)

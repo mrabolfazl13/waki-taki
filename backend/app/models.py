@@ -97,6 +97,9 @@ class Channel(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     epoch: Mapped[int] = mapped_column(BigInteger, default=1)
+    # PTT is closed until the channel owner turns it on. Members can join and
+    # listen while it is off, but floor/media are rejected server-side.
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
 
 class Membership(Base):

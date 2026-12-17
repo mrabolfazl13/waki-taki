@@ -21,9 +21,9 @@ from ..core.security import (
     hash_password,
     verify_password,
 )
-from ..deps import get_db, get_redis, record_security_event
+from ..deps import get_current_user, get_db, get_redis, record_security_event
 from ..models import RefreshToken, Role, SignupInvite, User, utcnow
-from ..schemas import LoginIn, RefreshIn, RegisterIn, TokenPair
+from ..schemas import LoginIn, MeOut, RefreshIn, RegisterIn, TokenPair
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 settings = get_settings()
@@ -136,7 +136,12 @@ async def login(
     if not await check_rate_limit(redis, f"auth:{request.client.host if request.client else "na"}", settings.auth_rate_limit, settings.auth_rate_window_seconds):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "rate_limited")
     user = await session.scalar(select(User).where(User.display_name == body.display_name))
-    if user is None or user.password_hash is None or not verify_password(body.password, user.password_hash):
+    # Passwordless accounts (signup-invite only) log in with the display name.
+    # Accounts that did set a password still require it.
+    password_ok = user is not None and (
+        user.password_hash is None or verify_password(body.password, user.password_hash)
+    )
+    if not password_ok:
         await record_security_event(
             session, "auth.login_failed", severity="warning",
             detail={"display_name": body.display_name},
@@ -147,6 +152,12 @@ async def login(
     access, refresh, jti = _pair(user)
     await _store_refresh(session, jti, user.id)
     return TokenPair(access_token=access, refresh_token=refresh)
+
+
+@router.get("/me", response_model=MeOut)
+async def me(user: User = Depends(get_current_user)) -> MeOut:
+    """Lets the app verify a persisted token and restore its session on launch."""
+    return MeOut(user_id=user.id, display_name=user.display_name, role=user.role.value)
 
 
 @router.post("/refresh", response_model=TokenPair)

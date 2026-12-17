@@ -46,6 +46,12 @@ interface CommunicationTransport {
     suspend fun sendKeyEnvelope(envelope: KeyEnvelope): Result<Unit>
 
     suspend fun setActiveChannel(channelId: ChannelId?)
+
+    /**
+     * Identity presented to an offline host when asking to join. No-op for the
+     * online transport; the mode-aware transport forwards it to the local one.
+     */
+    fun setJoinIdentity(displayName: String, channelName: String) = Unit
 }
 
 /** Capture/playback of audio, independent of codec and transport. */
@@ -117,6 +123,7 @@ interface ChannelManager {
     suspend fun deleteChannel(id: ChannelId): Result<Unit>
     suspend fun createInvite(id: ChannelId): Result<InvitePayload>
     suspend fun validateInvite(code: String): Result<Boolean>
+    suspend fun setChannelEnabled(id: ChannelId, enabled: Boolean): Result<Unit>
     suspend fun members(id: ChannelId): Result<List<Member>>
     suspend fun removeMember(id: ChannelId, userId: DeviceId): Result<Unit>
 }

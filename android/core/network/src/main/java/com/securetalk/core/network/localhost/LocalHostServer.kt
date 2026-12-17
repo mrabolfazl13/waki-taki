@@ -1,5 +1,6 @@
 package com.securetalk.core.network.localhost
 
+import com.securetalk.core.common.model.LocalHostInfo
 import com.securetalk.core.common.model.MediaPacketCodec
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
@@ -21,10 +22,20 @@ import io.ktor.server.routing.get
 import io.ktor.http.ContentType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.ClosedReceiveChannelException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
@@ -33,6 +44,7 @@ import java.util.concurrent.atomic.AtomicLong
  * protocol as the backend:
  *
  *  - GET /health
+ *  - GET /channels — the channels the host operator is willing to share
  *  - WS /api/v1/ws — envelope routing, floor control (authoritative copy,
  *    [LocalFloorController]), binary media relay fan-out.
  *
@@ -40,8 +52,33 @@ import java.util.concurrent.atomic.AtomicLong
  * media. It parses only the plaintext header (epoch | sender | seq) to check
  * floor ownership and fan the identical binary payload to other members.
  * `keys.envelope` frames are routed by recipient_device_id as opaque bytes.
+ *
+ * Join approval: a client that sends a `join` with a `request_id` stays pending
+ * until the host operator calls [approve]. No `joined` frame is emitted early,
+ * so an unapproved device cannot send floor requests or media.
  */
-class LocalHostServer(private val scope: CoroutineScope) {
+class LocalHostServer(
+    private val scope: CoroutineScope,
+    private val ownDeviceId: String = "",
+    private val ownDisplayName: String = "میزبان",
+) {
+
+    data class PendingJoin(
+        val requestId: String,
+        val deviceId: String,
+        val displayName: String,
+        val channelId: String,
+        val channelName: String,
+    )
+
+    data class ChannelListing(val id: String, val name: String)
+
+    /** An approved member of `channelId`, as advertised in the `joined` roster. */
+    data class PresentMember(
+        val deviceId: String,
+        val displayName: String,
+        val host: Boolean = false,
+    )
 
     private val floor = LocalFloorController()
     private val json = Json { ignoreUnknownKeys = true }
@@ -50,14 +87,54 @@ class LocalHostServer(private val scope: CoroutineScope) {
     private val sessions = ConcurrentHashMap<String, WebSocketSession>()
     /** deviceId -> channels it joined (used to scope media fan-out). */
     private val deviceChannels = ConcurrentHashMap<String, MutableSet<String>>()
+    /** deviceId -> display name, for the roster advertised to guests. */
+    private val deviceNames = ConcurrentHashMap<String, String>()
+    /** "channelId|deviceId" of members the host cut off; media/floor dropped. */
+    private val revokedMembers = ConcurrentHashMap.newKeySet<String>()
     private var engine: ApplicationEngine? = null
     private val startedAt = AtomicLong(0)
+
+    private val _pendingJoins = MutableStateFlow<List<PendingJoin>>(emptyList())
+    /** Join requests waiting for the host operator's decision. */
+    val pendingJoins: StateFlow<List<PendingJoin>> = _pendingJoins.asStateFlow()
+
+    @Volatile
+    private var sharedChannels: List<ChannelListing> = emptyList()
+
+    /** Channels offered to joining devices via GET /channels and the invite QR. */
+    fun setChannels(channels: List<ChannelListing>) {
+        sharedChannels = channels.distinctBy { it.id }
+    }
+
+    fun channels(): List<ChannelListing> = sharedChannels
+
+    /**
+     * LAN address of this device, for embedding in an invite QR. Picks the first
+     * non-loopback IPv4 address, preferring the usual private ranges.
+     */
+    fun localEndpoint(): LocalHostInfo? {
+        val addresses = runCatching {
+            NetworkInterface.getNetworkInterfaces().toList()
+                .asSequence()
+                .filter { runCatching { it.isUp && !it.isVirtual && !it.isLoopback }.getOrDefault(false) }
+                .flatMap { it.inetAddresses.toList().asSequence() }
+                .filterIsInstance<Inet4Address>()
+                .filterNot { it.isLoopbackAddress || it.isLinkLocalAddress }
+                .mapNotNull { it.hostAddress }
+                .toList()
+        }.getOrDefault(emptyList())
+        val preferred = addresses.firstOrNull { host ->
+            host.startsWith("192.168.") || host.startsWith("10.") ||
+                Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(host)
+        } ?: addresses.firstOrNull() ?: return null
+        return LocalHostInfo("WakiTaki Host", preferred, if (boundPort > 0) boundPort else NSD_FALLBACK_PORT)
+    }
 
     @Volatile
     var boundPort: Int = -1
         private set
 
-    fun start(port: Int = 53317): Result<Int> {
+    fun start(port: Int = NSD_FALLBACK_PORT): Result<Int> {
         if (engine != null) return Result.success(boundPort)
         return try {
             val server = embeddedServer(CIO, port = port, host = "0.0.0.0") { module() }
@@ -77,6 +154,8 @@ class LocalHostServer(private val scope: CoroutineScope) {
         engine = null
         boundPort = -1
         sessions.clear()
+        deviceChannels.clear()
+        _pendingJoins.value = emptyList()
     }
 
     val isRunning: Boolean get() = engine != null
@@ -89,6 +168,17 @@ class LocalHostServer(private val scope: CoroutineScope) {
                     "{\"status\":\"ok\",\"role\":\"local_host\",\"uptime_ms\":${System.currentTimeMillis() - startedAt.get()}}",
                     ContentType.Application.Json,
                 )
+            }
+            get("/channels") {
+                val body = buildJsonArray {
+                    sharedChannels.forEach { channel ->
+                        add(buildJsonObject {
+                            put("id", channel.id)
+                            put("name", channel.name)
+                        })
+                    }
+                }.toString()
+                call.respondText(body, ContentType.Application.Json)
             }
             webSocket("/api/v1/ws") {
                 val deviceId = call.request.queryParameters["device_id"] ?: ""
@@ -110,6 +200,7 @@ class LocalHostServer(private val scope: CoroutineScope) {
                 } finally {
                     sessions.remove(deviceId, this)
                     deviceChannels.remove(deviceId)
+                    removePendingForDevice(deviceId)
                     handleDeviceLeft(deviceId)
                 }
             }
@@ -129,19 +220,53 @@ class LocalHostServer(private val scope: CoroutineScope) {
         when (type) {
             "ping" -> sendTo(senderId, """{"type":"pong","data":{}}""")
 
+            "join.request.decision" -> {
+                // Reserved for a remote operator; the local UI uses approve()/deny().
+                val requestId = str("request_id")
+                if (str("approved").toBooleanStrictOrNull() == true) approve(requestId)
+                else deny(requestId, "rejected by operator")
+            }
+
             "join" -> {
                 val channelId = str("channel_id")
-                if (channelId.isNotBlank()) {
-                    deviceChannels.computeIfAbsent(senderId) { ConcurrentHashMap.newKeySet() }.add(channelId)
-                    sendTo(
-                        senderId,
-                        """{"type":"joined","data":{"channel_id":"$channelId","device_id":"$senderId","epoch":1,"present":[]}}""",
+                if (channelId.isBlank()) return
+                val displayName = str("display_name").ifBlank { "مهمان" }
+                deviceNames[senderId] = displayName
+                val requestId = str("request_id")
+                if (requestId.isBlank()) {
+                    // Legacy clients (no approval protocol) keep working.
+                    acceptJoin(senderId, channelId)
+                } else {
+                    val request = PendingJoin(
+                        requestId = requestId,
+                        deviceId = senderId,
+                        displayName = displayName,
+                        channelId = channelId,
+                        channelName = str("channel_name").ifBlank {
+                            sharedChannels.firstOrNull { it.id == channelId }?.name ?: "کانال محلی"
+                        },
                     )
+                    _pendingJoins.value = (_pendingJoins.value.filterNot { it.deviceId == senderId } + request)
+                    sendTo(senderId, """{"type":"join.pending","data":{"request_id":"$requestId"}}""")
                 }
             }
 
             "floor.request" -> {
                 val channelId = str("channel_id")
+                if (isRevoked(channelId, senderId)) {
+                    sendTo(
+                        senderId,
+                        """{"type":"floor.denied","data":{"channel_id":"$channelId","reason":"revoked","holder_device_id":"","queue_position":-1}}""",
+                    )
+                    return
+                }
+                if (!hasJoined(senderId, channelId)) {
+                    sendTo(
+                        senderId,
+                        """{"type":"floor.denied","data":{"channel_id":"$channelId","reason":"not_approved","holder_device_id":"","queue_position":-1}}""",
+                    )
+                    return
+                }
                 val result = floor.request(channelId, senderId)
                 if (result.granted) {
                     val state = floor.state(channelId)
@@ -157,6 +282,7 @@ class LocalHostServer(private val scope: CoroutineScope) {
 
             "floor.release" -> {
                 val channelId = str("channel_id")
+                if (!hasJoined(senderId, channelId)) return
                 val next = floor.release(channelId, senderId)
                 broadcastAll(
                     """{"type":"floor.released","data":{"channel_id":"$channelId","previous_holder":"$senderId"}}""",
@@ -173,6 +299,7 @@ class LocalHostServer(private val scope: CoroutineScope) {
             "floor.override" -> {
                 // admin/priority: host operator device may override (kept permissive locally)
                 val channelId = str("channel_id")
+                if (!hasJoined(senderId, channelId)) return
                 floor.release(channelId, senderId)
                 val result = floor.request(channelId, senderId)
                 if (result.granted) {
@@ -195,20 +322,172 @@ class LocalHostServer(private val scope: CoroutineScope) {
         }
     }
 
+    private fun hasJoined(deviceId: String, channelId: String): Boolean =
+        deviceChannels[deviceId]?.contains(channelId) == true
+
+    private fun acceptJoin(deviceId: String, channelId: String) {
+        deviceChannels.computeIfAbsent(deviceId) { ConcurrentHashMap.newKeySet() }.add(channelId)
+        val session = sessions[deviceId]
+        scope.launch {
+            session?.send(Frame.Text(joinedJson(channelId, deviceId)))
+            // Everyone already in the channel must learn about the newcomer, and the
+            // newcomer receives the roster above. Without this the room looks empty
+            // and multi-user PTT silently degrades to a two-party call.
+            broadcastToChannel(channelId, memberJoinedEventJson(channelId, deviceId))
+        }
+    }
+
+    /** Approved members of [channelId], including this host device. */
+    private fun rosterFor(channelId: String): List<PresentMember> {
+        val members = mutableListOf<PresentMember>()
+        if (ownDeviceId.isNotBlank()) {
+            members += PresentMember(ownDeviceId, ownDisplayName, host = true)
+        }
+        deviceChannels.forEach { (deviceId, channels) ->
+            if (deviceId == ownDeviceId) return@forEach
+            if (!channels.contains(channelId)) return@forEach
+            if (isRevoked(channelId, deviceId)) return@forEach
+            members += PresentMember(deviceId, deviceNames[deviceId] ?: "مهمان")
+        }
+        return members.distinctBy { it.deviceId }
+    }
+
+    /** Broadcast the current roster to everyone in [channelId], host included. */
+    private fun publishRoster(channelId: String) {
+        scope.launch {
+            broadcastToChannel(channelId, rosterJson(channelId, rosterFor(channelId)))
+        }
+    }
+
+    private fun revocationKey(channelId: String, deviceId: String) = "$channelId|$deviceId"
+
+    private fun isRevoked(channelId: String, deviceId: String): Boolean =
+        revokedMembers.contains(revocationKey(channelId, deviceId))
+
+    /**
+     * Host operator cuts a member off. Media and floor requests from that device are
+     * dropped until [restore], and it is removed from every other member's roster.
+     */
+    fun revoke(channelId: String, deviceId: String, reason: String = "قطع شد توسط میزبان"): Result<Unit> {
+        if (deviceId.isBlank()) return Result.failure(IllegalArgumentException("شناسهٔ دستگاه نامعتبر است"))
+        revokedMembers.add(revocationKey(channelId, deviceId))
+        // Drop the held floor so a revoked speaker cannot keep the channel busy.
+        floor.onDeviceLeft(deviceId).forEach { (id, _) ->
+            scope.launch { broadcastToChannel(id, floorEventJson(id, "idle", null)) }
+        }
+        deviceChannels[deviceId]?.remove(channelId)
+        scope.launch {
+            sendTo(
+                deviceId,
+                buildJsonObject {
+                    put("type", "member.revoked")
+                    put("data", buildJsonObject {
+                        put("channel_id", channelId)
+                        put("reason", reason)
+                    })
+                }.toString(),
+            )
+        }
+        publishRoster(channelId)
+        return Result.success(Unit)
+    }
+
+    /** Host operator restores a member previously cut off by [revoke]. */
+    fun restore(channelId: String, deviceId: String): Result<Unit> {
+        if (deviceId.isBlank()) return Result.failure(IllegalArgumentException("شناسهٔ دستگاه نامعتبر است"))
+        val removed = revokedMembers.remove(revocationKey(channelId, deviceId))
+        if (!removed) return Result.failure(IllegalArgumentException("این عضو قبلاً قطع نشده بود"))
+        // Only re-admit a device that still holds an open socket on the channel.
+        val session = sessions[deviceId]
+            ?: return Result.failure(IllegalStateException("دستگاه در دسترس نیست"))
+        deviceChannels.computeIfAbsent(deviceId) { ConcurrentHashMap.newKeySet() }.add(channelId)
+        scope.launch {
+            runCatching {
+                session.send(
+                    Frame.Text(
+                        buildJsonObject {
+                            put("type", "member.restored")
+                            put("data", buildJsonObject { put("channel_id", channelId) })
+                        }.toString(),
+                    ),
+                )
+                session.send(Frame.Text(joinedJson(channelId, deviceId)))
+            }
+            broadcastToChannel(channelId, memberJoinedEventJson(channelId, deviceId))
+        }
+        publishRoster(channelId)
+        return Result.success(Unit)
+    }
+
+    /** Members currently allowed in [channelId] (host UI shows this list). */
+    fun present(channelId: String): List<PresentMember> = rosterFor(channelId)
+
+    /** Devices the host has cut off from [channelId], so the UI can offer "restore". */
+    fun revokedIn(channelId: String): List<String> = revokedMembers.mapNotNull { key ->
+        val parts = key.split("|", limit = 2)
+        if (parts.size == 2 && parts[0] == channelId) parts[1] else null
+    }
+
+    /** Host operator accepts a pending request. */
+    fun approve(requestId: String): Result<Unit> {
+        val request = _pendingJoins.value.firstOrNull { it.requestId == requestId }
+            ?: return Result.failure(IllegalArgumentException("درخواست یافت نشد"))
+        _pendingJoins.value = _pendingJoins.value.filterNot { it.requestId == requestId }
+        acceptJoin(request.deviceId, request.channelId)
+        scope.launch {
+            sendTo(
+                request.deviceId,
+                buildJsonObject {
+                    put("type", "join.approved")
+                    put("data", buildJsonObject {
+                        put("channel_id", request.channelId)
+                        put("request_id", request.requestId)
+                    })
+                }.toString(),
+            )
+            broadcastAll(channelEventJson(request.channelId, "member_joined", request.displayName))
+        }
+        return Result.success(Unit)
+    }
+
+    /** Host operator rejects a pending request. */
+    fun deny(requestId: String, reason: String = "رد شد توسط میزبان"): Result<Unit> {
+        val request = _pendingJoins.value.firstOrNull { it.requestId == requestId }
+            ?: return Result.failure(IllegalArgumentException("درخواست یافت نشد"))
+        _pendingJoins.value = _pendingJoins.value.filterNot { it.requestId == requestId }
+        scope.launch {
+            sendTo(
+                request.deviceId,
+                buildJsonObject {
+                    put("type", "join.denied")
+                    put("data", buildJsonObject {
+                        put("channel_id", request.channelId)
+                        put("reason", reason)
+                    })
+                }.toString(),
+            )
+        }
+        return Result.success(Unit)
+    }
+
+    private fun removePendingForDevice(deviceId: String) {
+        _pendingJoins.value = _pendingJoins.value.filterNot { it.deviceId == deviceId }
+    }
+
     private suspend fun handleBinary(senderId: String, bytes: ByteArray) {
         // Parse ONLY the plaintext header (epoch|sender|seq); the ciphertext is opaque.
-        // Authorization: only the current floor holder on some channel may transmit (§6).
+        // Authorization: only an APPROVED member holding the floor may transmit (§6).
         val packet = try {
             MediaPacketCodec.decode(bytes)
         } catch (_: Exception) {
             return
         }
-        // Header sender must match the authenticated socket, and the sender
-        // must actually hold the floor (§6).
         if (packet.sender.value != senderId) return
+        val senderChannels = deviceChannels[senderId].orEmpty()
+        // A revoked member's media never reaches the group.
+        if (senderChannels.isEmpty() || senderChannels.all { isRevoked(it, senderId) }) return
         if (!floor.holders().containsValue(senderId)) return
 
-        val senderChannels = deviceChannels[senderId].orEmpty()
         sessions.entries
             .filter { it.key != senderId }
             .filter { (deviceChannels[it.key].orEmpty() intersect senderChannels).isNotEmpty() }
@@ -221,6 +500,58 @@ class LocalHostServer(private val scope: CoroutineScope) {
         }
         broadcastAll("""{"type":"presence.update","data":{"channel_id":"","device_id":"$deviceId","state":"offline"}}""")
     }
+
+    private fun joinedJson(channelId: String, deviceId: String) =
+        buildJsonObject {
+            put("type", "joined")
+            put("data", buildJsonObject {
+                put("channel_id", channelId)
+                put("device_id", deviceId)
+                put("epoch", 1)
+                put("present", rosterArray(channelId))
+            })
+        }.toString()
+
+    private fun rosterJson(channelId: String, roster: List<PresentMember>) =
+        buildJsonObject {
+            put("type", "presence.roster")
+            put("data", buildJsonObject {
+                put("channel_id", channelId)
+                put("present", rosterArray(roster))
+            })
+        }.toString()
+
+    private fun rosterArray(channelId: String) = rosterArray(rosterFor(channelId))
+
+    private fun rosterArray(roster: List<PresentMember>) = buildJsonArray {
+        roster.forEach { member ->
+            add(
+                buildJsonObject {
+                    put("device_id", member.deviceId)
+                    put("display_name", member.displayName)
+                    put("host", member.deviceId == ownDeviceId)
+                },
+            )
+        }
+    }
+
+    private fun memberJoinedEventJson(channelId: String, deviceId: String) = channelEventJson(
+        channelId,
+        "member_joined",
+        deviceNames[deviceId] ?: "مهمان",
+        deviceId,
+    )
+
+    private fun channelEventJson(channelId: String, event: String, detail: String, deviceId: String = "") =
+        buildJsonObject {
+            put("type", "channel.event")
+            put("data", buildJsonObject {
+                put("channel_id", channelId)
+                put("event", event)
+                put("detail", detail)
+                if (deviceId.isNotBlank()) put("device_id", deviceId)
+            })
+        }.toString()
 
     private fun grantedJson(channelId: String, holder: String, leaseExpiresMs: Long) =
         """{"type":"floor.granted","data":{"channel_id":"$channelId","holder_device_id":"$holder","lease_expires_ms":$leaseExpiresMs}}"""
@@ -238,5 +569,18 @@ class LocalHostServer(private val scope: CoroutineScope) {
 
     private suspend fun broadcastAllExcept(deviceId: String, text: String) {
         sessions.entries.filter { it.key != deviceId }.forEach { runCatching { it.value.send(Frame.Text(text)) } }
+    }
+
+    /** Send [text] to every device currently joined to [channelId] (host included). */
+    private suspend fun broadcastToChannel(channelId: String, text: String) {
+        sessions.forEach { (deviceId, session) ->
+            val inChannel = deviceChannels[deviceId]?.contains(channelId) == true ||
+                deviceId == ownDeviceId
+            if (inChannel) runCatching { session.send(Frame.Text(text)) }
+        }
+    }
+
+    companion object {
+        const val NSD_FALLBACK_PORT = 53317
     }
 }

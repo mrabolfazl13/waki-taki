@@ -18,8 +18,19 @@ import kotlinx.serialization.json.put
  */
 
 sealed interface WsCommand {
-    /** Required by the backend before floor/signaling/media (§6). */
-    data class Join(val channelId: ChannelId, val deviceId: DeviceId) : WsCommand
+    /**
+     * Required by the backend before floor/signaling/media (§6).
+     * [displayName] and [requestId] are used by the OFFLINE host only: it holds
+     * the request until the host operator approves it. Online backend ignores
+     * the extra fields.
+     */
+    data class Join(
+        val channelId: ChannelId,
+        val deviceId: DeviceId,
+        val displayName: String = "",
+        val requestId: String = "",
+        val channelName: String = "",
+    ) : WsCommand
     data class FloorRequest(val channelId: ChannelId) : WsCommand
     data class FloorRelease(val channelId: ChannelId) : WsCommand
     data class FloorOverride(val channelId: ChannelId) : WsCommand
@@ -35,9 +46,42 @@ sealed interface WsCommand {
     data object Ping : WsCommand
 }
 
+/** A device the local host reports as currently present in a channel. */
+data class PresentDevice(
+    val deviceId: DeviceId,
+    val displayName: String,
+    val host: Boolean = false,
+)
+
 sealed interface WsEvent {
-    /** Server/local-host acknowledgement of a successful channel join. */
-    data class Joined(val channelId: ChannelId, val deviceId: DeviceId, val epoch: Long) : WsEvent
+    /**
+     * Server/local-host acknowledgement of a successful channel join.
+     * [present] is the roster the host already knows about (offline mode sends it,
+     * the online backend may leave it empty). Guests seed their member list from it
+     * so peers become visible without a REST directory.
+     */
+    data class Joined(
+        val channelId: ChannelId,
+        val deviceId: DeviceId,
+        val epoch: Long,
+        val enabled: Boolean = true,
+        val present: List<PresentDevice> = emptyList(),
+    ) : WsEvent
+    /** The host cut this device off; it must not send floor/media until restored. */
+    data class MemberRevoked(val channelId: ChannelId, val reason: String) : WsEvent
+    /** The host re-allowed a previously revoked device; it may speak again. */
+    data class MemberRestored(val channelId: ChannelId) : WsEvent
+    /** Authoritative roster push from the local host (after approve/leave/revoke). */
+    data class RosterUpdated(
+        val channelId: ChannelId,
+        val present: List<PresentDevice>,
+    ) : WsEvent
+    /** Offline host accepted a pending join request; `joined` follows on the same socket. */
+    data class JoinApproved(val channelId: ChannelId, val requestId: String) : WsEvent
+    /** Offline host rejected a pending join request. */
+    data class JoinDenied(val channelId: ChannelId, val reason: String) : WsEvent
+    /** Offline host registered the request and is waiting for operator approval. */
+    data class JoinPending(val requestId: String) : WsEvent
     data class PresenceUpdate(val channelId: ChannelId, val deviceId: DeviceId, val state: String) : WsEvent
     data class FloorGranted(val channelId: ChannelId, val holder: DeviceId, val leaseExpiresMs: Long) : WsEvent
     data class FloorDenied(
@@ -63,6 +107,8 @@ sealed interface WsEvent {
     ) : WsEvent
     enum class ChannelEventKind { MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED, EPOCH_ROTATED }
     data class ChannelEvent(val channelId: ChannelId, val kind: ChannelEventKind, val detail: String) : WsEvent
+    /** Owner opened/closed PTT; local channel cache follows the server. */
+    data class ChannelEnabled(val channelId: ChannelId, val enabled: Boolean) : WsEvent
     data object Pong : WsEvent
     data class Error(val code: String, val message: String) : WsEvent
 
@@ -80,6 +126,9 @@ object WsProtocol {
                 buildJsonObject {
                     put("channel_id", command.channelId.value)
                     put("device_id", command.deviceId.value)
+                    if (command.displayName.isNotBlank()) put("display_name", command.displayName)
+                    if (command.requestId.isNotBlank()) put("request_id", command.requestId)
+                    if (command.channelName.isNotBlank()) put("channel_name", command.channelName)
                 }
             }
             is WsCommand.FloorRequest -> {
@@ -145,12 +194,36 @@ object WsProtocol {
         fun str(key: String): String? = data[key]?.jsonPrimitive?.contentOrNullCompat()
         fun long(key: String): Long? = data[key]?.jsonPrimitive?.contentOrNullCompat()?.toLongOrNull()
         fun int(key: String): Int? = data[key]?.jsonPrimitive?.contentOrNullCompat()?.toIntOrNull()
+        fun bool(key: String): Boolean? =
+            data[key]?.jsonPrimitive?.contentOrNullCompat()?.toBooleanStrictOrNull()
 
         return when (type) {
             "joined" -> WsEvent.Joined(
                 ChannelId(str("channel_id") ?: return null),
                 DeviceId(str("device_id") ?: return null),
                 long("epoch") ?: 0L,
+                bool("enabled") ?: true,
+                present = decodePresent(data),
+            )
+            "member.revoked" -> WsEvent.MemberRevoked(
+                ChannelId(str("channel_id") ?: return null),
+                str("reason") ?: "rejected by host",
+            )
+            "member.restored" -> WsEvent.MemberRestored(
+                ChannelId(str("channel_id") ?: return null),
+            )
+            "presence.roster" -> WsEvent.RosterUpdated(
+                ChannelId(str("channel_id") ?: return null),
+                decodePresent(data),
+            )
+            "join.approved" -> WsEvent.JoinApproved(
+                ChannelId(str("channel_id") ?: return null),
+                str("request_id") ?: "",
+            )
+            "join.pending" -> WsEvent.JoinPending(str("request_id") ?: "")
+            "join.denied" -> WsEvent.JoinDenied(
+                ChannelId(str("channel_id") ?: return null),
+                str("reason") ?: " denied by host",
             )
             "presence.update" -> WsEvent.PresenceUpdate(
                 ChannelId(str("channel_id") ?: return null),
@@ -186,11 +259,18 @@ object WsProtocol {
                 long("epoch") ?: 0L,
                 java.util.Base64.getDecoder().decode(str("envelope") ?: return null),
             )
-            "channel.event" -> WsEvent.ChannelEvent(
-                ChannelId(str("channel_id") ?: return null),
-                channelEventKind(str("event") ?: str("kind")),
-                str("detail") ?: "",
-            )
+            "channel.event" -> {
+                val channelId = ChannelId(str("channel_id") ?: return null)
+                if ((str("event") ?: str("kind"))?.lowercase() == "channel.enabled") {
+                    WsEvent.ChannelEnabled(channelId, bool("enabled") ?: false)
+                } else {
+                    WsEvent.ChannelEvent(
+                        channelId,
+                        channelEventKind(str("event") ?: str("kind")),
+                        str("detail") ?: "",
+                    )
+                }
+            }
             "pong" -> WsEvent.Pong
             "error" -> WsEvent.Error(str("code") ?: "error", str("message") ?: "")
             else -> null
@@ -218,6 +298,20 @@ object WsProtocol {
         // Backend sends sdp/ice, not a generic payload field.
         str("sdp") ?: str("ice") ?: str("payload") ?: "",
     )
+
+    /** Roster carried by `joined`. Missing/blank array means "no roster" (online mode). */
+    private fun decodePresent(data: JsonObject): List<PresentDevice> {
+        val array = data["present"] as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+        return array.mapNotNull { element ->
+            val item = element as? JsonObject ?: return@mapNotNull null
+            val id = item["device_id"]?.jsonPrimitive?.contentOrNullCompat() ?: return@mapNotNull null
+            PresentDevice(
+                deviceId = DeviceId(id),
+                displayName = item["display_name"]?.jsonPrimitive?.contentOrNullCompat() ?: "",
+                host = item["host"]?.jsonPrimitive?.contentOrNullCompat()?.toBooleanStrictOrNull() ?: false,
+            )
+        }
+    }
 
     private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullCompat(): String? =
         if (this is kotlinx.serialization.json.JsonNull) null else this.content

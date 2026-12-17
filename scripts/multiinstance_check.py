@@ -99,6 +99,9 @@ async def run(a: str, b: str, timeout: float) -> dict:
         r = await ca.post("/api/v1/channels", headers=oh, json={"name": f"multi-{tag}"})
         r.raise_for_status()
         cid = r.json()["id"]
+        # PTT gate: new channels start closed until the owner opens them.
+        r = await ca.patch(f"/api/v1/channels/{cid}", headers=oh, json={"enabled": True})
+        r.raise_for_status()
         r = await ca.post(f"/api/v1/channels/{cid}/invites", headers=oh)
         invite = r.json()["invite_code"]
         r = await cb.post(

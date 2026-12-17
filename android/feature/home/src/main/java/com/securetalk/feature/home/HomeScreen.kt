@@ -189,7 +189,11 @@ fun HomeScreen(
             ) {
                 Text(activeChannel.name, style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(4.dp))
-                StChip("${activeChannel.memberCount} عضو · دوره ${activeChannel.epoch}" + if (activeChannel.isLocal) " · محلی" else "")
+                StChip(
+                    "${activeChannel.memberCount} عضو · دوره ${activeChannel.epoch}" +
+                        (if (activeChannel.isLocal) " · محلی" else "") +
+                        (if (!activeChannel.enabled) " · خاموش" else ""),
+                )
                 Spacer(Modifier.height(14.dp))
                 PttButton(
                     isSpeaking = false,
@@ -197,13 +201,14 @@ fun HomeScreen(
                     queuePosition = null,
                     connecting = false,
                     error = false,
-                    enabled = true,
+                    enabled = activeChannel.enabled,
                     onPttDown = { onOpenChannel(activeChannel.id.value, activeChannel.name) },
                     onPttUp = { },
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "برای گرفتن کف صحبت، کانال را باز کنید",
+                    if (activeChannel.enabled) "برای گرفتن کف صحبت، کانال را باز کنید"
+                    else "سازنده کانال آن را روشن نکرده است؛ فعلاً فقط می‌توانید گوش دهید.",
                     style = MaterialTheme.typography.labelSmall,
                     color = t.greyText,
                 )

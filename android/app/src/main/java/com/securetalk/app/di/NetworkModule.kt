@@ -1,6 +1,7 @@
 package com.securetalk.app.di
 
 import android.content.Context
+import androidx.core.content.edit
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
 import com.securetalk.core.common.domain.ChannelManager
 import com.securetalk.core.common.domain.CommunicationTransport
@@ -75,6 +76,11 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun channelDao(db: com.securetalk.core.database.SecureTalkDatabase): com.securetalk.core.database.dao.ChannelDao =
+        db.channelDao()
+
+    @Provides
+    @Singleton
     fun settingsRepository(@ApplicationContext context: Context): com.securetalk.core.database.data.SettingsRepository =
         com.securetalk.core.database.data.SettingsRepository(context)
 
@@ -131,6 +137,30 @@ object AppModule {
                 val refresh = prefs.getString("refresh", null)
                 return if (access != null && refresh != null) access to refresh else null
             }
+
+            override fun saveSession(session: com.securetalk.core.network.auth.PersistedSession?) {
+                prefs.edit {
+                    if (session == null) {
+                        remove("session_user_id").remove("session_device_id").remove("session_display_name")
+                    } else {
+                        putString("session_user_id", session.userId)
+                        putString("session_device_id", session.deviceId)
+                        putString("session_display_name", session.displayName)
+                    }
+                }
+            }
+
+            override fun loadSession(): com.securetalk.core.network.auth.PersistedSession? {
+                val userId = prefs.getString("session_user_id", null)
+                val displayName = prefs.getString("session_display_name", null)
+                return if (userId != null && displayName != null) {
+                    com.securetalk.core.network.auth.PersistedSession(
+                        userId,
+                        prefs.getString("session_device_id", "") ?: "",
+                        displayName,
+                    )
+                } else null
+            }
         }
     }
 
@@ -175,11 +205,32 @@ object AppModule {
             .addInterceptor(AuthInterceptor(tokens))
             .authenticator(
                 com.securetalk.core.network.auth.TokenAuthenticator(tokens) { refresh ->
-                    apiRef.get()?.let { api ->
+                    val api = apiRef.get()
+                    if (api == null) {
+                        com.securetalk.core.network.auth.RefreshOutcome.Transient
+                    } else {
                         kotlinx.coroutines.runBlocking {
                             runCatching { api.refresh(com.securetalk.core.network.api.RefreshRequest(refresh)) }
-                                .getOrNull()
-                        }?.let { it.access_token to it.refresh_token }
+                                .fold(
+                                    onSuccess = {
+                                        com.securetalk.core.network.auth.RefreshOutcome.Success(
+                                            it.access_token,
+                                            it.refresh_token,
+                                        )
+                                    },
+                                    onFailure = { error ->
+                                        // 401/403 means the session is revoked; anything else
+                                        // (no internet) must keep the user signed in offline.
+                                        val http = (error as? retrofit2.HttpException)
+                                            ?: (error.cause as? retrofit2.HttpException)
+                                        if (http?.code() == 401 || http?.code() == 403) {
+                                            com.securetalk.core.network.auth.RefreshOutcome.Rejected
+                                        } else {
+                                            com.securetalk.core.network.auth.RefreshOutcome.Transient
+                                        }
+                                    },
+                                )
+                        }
                     }
                 },
             )
@@ -242,10 +293,19 @@ object AppModule {
         val merged = MutableSharedFlow<WsEvent>(replay = 0, extraBufferCapacity = 256)
         online.events.onEach { merged.emit(it) }.launchIn(scope)
         local.events.onEach { merged.emit(it) }.launchIn(scope)
+        // Real transport state: previously this was a constant DISCONNECTED flow, so the
+        // UI badge and the actual socket disagreed (PTT failed with "Transport
+        // unavailable" while the screen claimed to be connected, or vice versa).
+        val mergedState = MutableStateFlow(com.securetalk.core.common.model.TransportState.DISCONNECTED)
+        online.state.onEach {
+            if (!mode.useLocal) mergedState.value = it
+        }.launchIn(scope)
+        local.state.onEach {
+            if (mode.useLocal) mergedState.value = it
+        }.launchIn(scope)
         return object : CommunicationTransport {
             override val events: MutableSharedFlow<WsEvent> = merged
-            override val state: StateFlow<com.securetalk.core.common.model.TransportState> =
-                MutableStateFlow(com.securetalk.core.common.model.TransportState.DISCONNECTED)
+            override val state: StateFlow<com.securetalk.core.common.model.TransportState> = mergedState
 
             private val active: CommunicationTransport get() = if (mode.useLocal) local else online
 
@@ -262,6 +322,11 @@ object AppModule {
             override suspend fun setActiveChannel(channelId: com.securetalk.core.common.model.ChannelId?) {
                 online.setActiveChannel(channelId)
                 local.setActiveChannel(channelId)
+            }
+
+            override fun setJoinIdentity(displayName: String, channelName: String) {
+                local.setDisplayName(displayName)
+                local.setPendingChannelName(channelName)
             }
         }
     }
@@ -285,8 +350,15 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun localHostServer(scope: CoroutineScope): com.securetalk.core.network.localhost.LocalHostServer =
-        com.securetalk.core.network.localhost.LocalHostServer(scope)
+    fun localHostServer(
+        scope: CoroutineScope,
+        own: OwnDeviceId,
+    ): com.securetalk.core.network.localhost.LocalHostServer =
+        com.securetalk.core.network.localhost.LocalHostServer(
+            scope = scope,
+            ownDeviceId = own.value,
+            ownDisplayName = "میزبان",
+        )
 
     @Provides
     @Singleton
@@ -331,12 +403,14 @@ object AppModule {
     fun localChannelManager(
         db: com.securetalk.core.database.SecureTalkDatabase,
         identity: DeviceIdentityManager,
+        localHostServer: com.securetalk.core.network.localhost.LocalHostServer,
     ): LocalChannelManager = LocalChannelManager(
         db.channelDao(),
         db.memberDao(),
         ownUserId = { identity.ensureIdentity().identity.deviceId.value },
         ownDisplayName = { "local-user" },
         ownDeviceId = { identity.ensureIdentity().identity.deviceId.value },
+        hostEndpoint = { localHostServer.localEndpoint() },
     )
 
     @Provides
@@ -355,6 +429,8 @@ object AppModule {
         override suspend fun deleteChannel(id: com.securetalk.core.common.model.ChannelId) = active.deleteChannel(id)
         override suspend fun createInvite(id: com.securetalk.core.common.model.ChannelId) = active.createInvite(id)
         override suspend fun validateInvite(code: String) = active.validateInvite(code)
+        override suspend fun setChannelEnabled(id: com.securetalk.core.common.model.ChannelId, enabled: Boolean) =
+            active.setChannelEnabled(id, enabled)
         override suspend fun members(id: com.securetalk.core.common.model.ChannelId) = active.members(id)
         override suspend fun removeMember(id: com.securetalk.core.common.model.ChannelId, userId: com.securetalk.core.common.model.DeviceId) =
             active.removeMember(id, userId)

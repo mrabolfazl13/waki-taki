@@ -33,7 +33,7 @@ fun LoginScreen(
     onGoRegister: () -> Unit,
     viewModel: AuthViewModel = hiltViewModel(),
 ) {
-    AuthForm(title = "ورود", submitLabel = "ورود به حساب", needsPassword = true, onGoOther = onGoRegister, onSuccess = onSuccess, viewModel = viewModel, submit = { n, p, _ -> viewModel.login(n, p) })
+    AuthForm(title = "ورود", submitLabel = "ورود به حساب", needsPassword = true, needsInvite = false, onGoOther = onGoRegister, onSuccess = onSuccess, viewModel = viewModel, submit = { n, p, _ -> viewModel.login(n, p) })
 }
 
 @Composable
@@ -42,7 +42,7 @@ fun RegisterScreen(
     onGoLogin: () -> Unit,
     viewModel: AuthViewModel = hiltViewModel(),
 ) {
-    AuthForm(title = "ساخت حساب", submitLabel = "ثبت‌نام", needsPassword = true, onGoOther = onGoLogin, onSuccess = onSuccess, viewModel = viewModel, submit = viewModel::register)
+    AuthForm(title = "ساخت حساب", submitLabel = "ثبت‌نام", needsPassword = true, needsInvite = true, onGoOther = onGoLogin, onSuccess = onSuccess, viewModel = viewModel, submit = viewModel::register)
 }
 
 @Composable
@@ -50,6 +50,7 @@ private fun AuthForm(
     title: String,
     submitLabel: String,
     needsPassword: Boolean,
+    needsInvite: Boolean = false,
     onGoOther: () -> Unit,
     onSuccess: () -> Unit,
     viewModel: AuthViewModel,
@@ -82,13 +83,15 @@ private fun AuthForm(
                     onValueChange = { password = it },
                     label = "رمز عبور (اختیاری)",
                 )
-                Spacer(Modifier.height(12.dp))
-                StTextField(
-                    value = inviteCode,
-                    onValueChange = { inviteCode = it.uppercase() },
-                    label = "کد دعوت (از مدیر)",
-                    placeholder = "WT-XXXX-XXXX",
-                )
+                if (needsInvite) {
+                    Spacer(Modifier.height(12.dp))
+                    StTextField(
+                        value = inviteCode,
+                        onValueChange = { inviteCode = it.uppercase() },
+                        label = "کد دعوت (از مدیر)",
+                        placeholder = "WT-XXXX-XXXX",
+                    )
+                }
             }
             when (val state = uiState) {
                 is AuthUiState.Error -> {

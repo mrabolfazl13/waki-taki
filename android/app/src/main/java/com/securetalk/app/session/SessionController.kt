@@ -8,7 +8,10 @@ import com.securetalk.core.common.domain.ConnectionTransition
 import com.securetalk.core.common.domain.GroupKeyManager
 import com.securetalk.core.common.domain.ParticipantPresence
 import com.securetalk.core.common.model.ChannelId
+import com.securetalk.core.common.model.TransportState
 import com.securetalk.core.common.protocol.WsEvent
+import com.securetalk.core.database.dao.ChannelDao
+import com.securetalk.core.network.impl.AuthRepository
 import com.securetalk.core.security.group.EnvelopeTransport
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -35,6 +38,8 @@ class SessionController @Inject constructor(
     private val channelManager: ChannelManager,
     private val presence: ParticipantPresence,
     private val modeHolder: ModeHolder,
+    private val auth: AuthRepository,
+    private val channelDao: ChannelDao,
     private val scope: CoroutineScope,
 ) {
 
@@ -47,6 +52,18 @@ class SessionController @Inject constructor(
         started = true
 
         scope.launch { monitor.start() }
+
+        scope.launch {
+            // The socket is opened at app start, i.e. before any token exists on a
+            // fresh install: the server then closes it with 4401. Re-open it as soon
+            // as a session is established, otherwise PTT fails with
+            // "Transport unavailable" for the rest of the process lifetime.
+            auth.session.collect { session ->
+                if (session.authenticated && transport.state.value != TransportState.CONNECTED) {
+                    runCatching { transport.connect() }
+                }
+            }
+        }
 
         scope.launch {
             monitor.transitions.collect { transition ->
@@ -83,6 +100,9 @@ class SessionController @Inject constructor(
                     is WsEvent.Joined -> onJoined(event)
                     is WsEvent.MediaReceived -> onMedia(event)
                     is WsEvent.ChannelEvent -> onChannelEvent(event)
+                    is WsEvent.ChannelEnabled -> onChannelEnabled(event)
+                    is WsEvent.MemberRevoked -> onMemberRevoked(event)
+                    is WsEvent.MemberRestored -> onMemberRestored(event)
                     else -> Unit
                 }
             }
@@ -117,6 +137,7 @@ class SessionController @Inject constructor(
     /** A successful WS join is the point at which playback and key pull begin. */
     private fun onJoined(event: WsEvent.Joined) {
         setActiveChannelForPlayback(event.channelId.value)
+        scope.launch { channelDao.updateEnabled(event.channelId.value, event.enabled) }
         scope.launch {
             (envelopeTransport as? com.securetalk.core.network.impl.EnvelopeTransportImpl)
                 ?.fetchPending(event.channelId)
@@ -146,6 +167,28 @@ class SessionController @Inject constructor(
                     ?.onSuccess { envelopes -> envelopes.forEach { groupKeyManager.handleEnvelopeReceived(it) } }
             }
         }
+    }
+
+    /** Owner toggled the PTT gate: keep Room in sync so the UI reacts at once. */
+    private fun onChannelEnabled(event: WsEvent.ChannelEnabled) {
+        scope.launch { channelDao.updateEnabled(event.channelId.value, event.enabled) }
+    }
+
+    /**
+     * The host cut this device off. Stop playback immediately — otherwise "cut" is
+     * only a label and audio keeps flowing — and mark the channel disabled so PTT
+     * refuses to transmit.
+     */
+    private fun onMemberRevoked(event: WsEvent.MemberRevoked) {
+        if (activeChannel.get() == event.channelId) {
+            setActiveChannelForPlayback(null)
+        }
+        scope.launch { channelDao.updateEnabled(event.channelId.value, false) }
+    }
+
+    /** The host re-admitted this device; playback resumes once it joins again. */
+    private fun onMemberRestored(event: WsEvent.MemberRestored) {
+        scope.launch { channelDao.updateEnabled(event.channelId.value, true) }
     }
 
     private companion object {

@@ -2,6 +2,8 @@
 
 Secure end-to-end-encrypted Push-to-Talk (PTT) platform: Android walkie-talkie app, FastAPI backend, React admin dashboard, offline local-network mode.
 
+**Current release: `0.1.4`** (2026-12-17) — see [CHANGELOG.md](CHANGELOG.md) for the versioning rule and release history.
+
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the system design and [docs/ROADMAP.md](docs/ROADMAP.md) for phase status.
 
 ## Repos layout

@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,7 @@ fun ActiveChannelScreen(
     val route by viewModel.audioRoute.collectAsState()
     val routeOptions by viewModel.routeOptions.collectAsState()
     val error by viewModel.lastError.collectAsState()
+    val channelEnabled by viewModel.channelEnabled.collectAsState()
     val t = stTokens()
 
     var micGranted by remember { mutableStateOf(false) }
@@ -117,6 +119,19 @@ fun ActiveChannelScreen(
         )
 
         OfflineBanner(offline)
+
+        if (!channelEnabled) {
+            StCard(
+                Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                accent = t.amber,
+            ) {
+                Text("کانال خاموش است", style = MaterialTheme.typography.labelLarge, color = t.amber)
+                Text(
+                    "تا زمانی که سازنده کانال آن را روشن کند، فقط می‌توانید گوش دهید.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
 
         // ---- floor status hero ----------------------------------------------------
         Column(
@@ -224,7 +239,7 @@ fun ActiveChannelScreen(
                 queuePosition = queuePosition,
                 connecting = connecting,
                 error = false,
-                enabled = micGranted && !offline,
+                enabled = micGranted && !offline && channelEnabled,
                 onPttDown = { viewModel.onPttDown(micGranted) },
                 onPttUp = viewModel::onPttUp,
             )
@@ -257,7 +272,12 @@ fun ChannelSettingsScreen(
     viewModel: ChannelViewModel = hiltViewModel(),
 ) {
     val members by viewModel.members.collectAsState()
+    val activeChannel by viewModel.activeChannel.collectAsState()
+    val channelEnabled by viewModel.channelEnabled.collectAsState()
     val t = stTokens()
+
+    LaunchedEffect(channelId) { viewModel.openChannel(channelId) }
+
     Column(
         Modifier
             .fillMaxSize()
@@ -272,6 +292,22 @@ fun ChannelSettingsScreen(
             Text("${members.size} عضو — حداکثر ۲۰ عضو در هر کانال", style = MaterialTheme.typography.bodyMedium)
         }
         StButton("دعوت اعضا", { onInvite(channelId) }, Modifier.padding(horizontal = 16.dp))
+        if (activeChannel?.isOwner == true) {
+            StCard(Modifier.padding(horizontal = 16.dp), accent = if (channelEnabled) t.emerald else t.amber) {
+                Text("وضعیت کانال", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+                Text(
+                    if (channelEnabled) "روشن — اعضا می‌توانند صحبت کنند"
+                    else "خاموش — اعضا فقط می‌توانند گوش دهند",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(Modifier.height(10.dp))
+                StButton(
+                    if (channelEnabled) "خاموش کردن کانال" else "روشن کردن کانال",
+                    { viewModel.setChannelEnabled(!channelEnabled) },
+                    Modifier.fillMaxWidth(),
+                )
+            }
+        }
         StCard(Modifier.padding(horizontal = 16.dp)) {
             Text("چرخش کلیدها", style = MaterialTheme.typography.labelLarge, color = t.greyText)
             Text(

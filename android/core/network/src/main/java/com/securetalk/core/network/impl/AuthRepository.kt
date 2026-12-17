@@ -5,6 +5,7 @@ import com.securetalk.core.network.api.LoginRequest
 import com.securetalk.core.network.api.PrekeyDto
 import com.securetalk.core.network.api.RegisterRequest
 import com.securetalk.core.network.api.SecureTalkApi
+import com.securetalk.core.network.auth.PersistedSession
 import com.securetalk.core.network.auth.TokenManager
 import com.securetalk.core.security.session.DeviceIdentityManager
 import com.securetalk.core.security.session.PreKeyBundleDirectory
@@ -64,6 +65,62 @@ class AuthRepository(
         Result.failure(e)
     }
 
+    /**
+     * Cold-start restore.
+     *
+     * The user logs in once (with internet); afterwards the session must survive
+     * being offline, otherwise every no-signal launch throws the user to the login
+     * screen and the offline QR flow dies with HTTP 401. So:
+     *  - verify with `/auth/me` when the network answers,
+     *  - restore the cached identity when the failure is TRANSIENT (no internet,
+     *    timeout), keeping the tokens,
+     *  - clear the session only when the server definitively rejects it (401/403),
+     *    which is how an operator "kicks the user out".
+     */
+    suspend fun restoreSession(): Result<SessionInfo> {
+        val cached = tokens.loadSession()
+        if (!tokens.hasSession) {
+            // Tokens gone but identity cached: a revoked/expired session, not offline.
+            return if (cached != null) {
+                _session.value = SessionInfo("", "", "", authenticated = false)
+                Result.failure(IllegalStateException("no_session"))
+            } else {
+                Result.failure(IllegalStateException("no_session"))
+            }
+        }
+        return try {
+            val me = api.me()
+            val deviceId = ensureDeviceId()
+            val info = SessionInfo(me.user_id, deviceId, me.display_name, authenticated = true)
+            _session.value = info
+            rememberSelf(info.userId, info.deviceId)
+            tokens.saveSession(PersistedSession(info.userId, info.deviceId, info.displayName))
+            Result.success(info)
+        } catch (e: Exception) {
+            if (isAuthRejection(e)) {
+                // 401/403 from the server: the account or token really is invalid.
+                tokens.clear()
+                _session.value = SessionInfo("", "", "", authenticated = false)
+                Result.failure(e)
+            } else if (cached != null) {
+                // No internet / timeout: keep working with the last known identity.
+                val info = SessionInfo(cached.userId, cached.deviceId, cached.displayName, authenticated = true)
+                _session.value = info
+                rememberSelf(info.userId, info.deviceId)
+                Result.success(info)
+            } else {
+                _session.value = SessionInfo("", "", "", authenticated = false)
+                Result.failure(e)
+            }
+        }
+    }
+
+    /** True only for a definitive server-side rejection, never for a network error. */
+    private fun isAuthRejection(e: Exception): Boolean {
+        val cause = (e as? retrofit2.HttpException) ?: (e.cause as? retrofit2.HttpException)
+        return cause?.code() == 401 || cause?.code() == 403
+    }
+
     suspend fun logout(): Result<Unit> = try {
         api.logout()
         tokens.clear()
@@ -71,17 +128,31 @@ class AuthRepository(
         Result.success(Unit)
     } catch (e: Exception) {
         tokens.clear()
+        _session.value = SessionInfo("", "", "", authenticated = false)
         Result.failure(e)
     }
 
     private suspend fun applyAuth(displayName: String, response: com.securetalk.core.network.api.AuthResponse): Result<SessionInfo> {
         tokens.update(response.access_token, response.refresh_token, response.expires_in)
-        val deviceId = response.device_id ?: registerDevice()
+        val deviceId = response.device_id?.takeIf { it.isNotBlank() } ?: ensureDeviceId()
         // TokenPair does not echo user_id; read `sub` from the server-issued JWT.
         val userId = response.user_id.ifBlank { subjectFromJwt(response.access_token) }
-        _session.value = SessionInfo(userId, deviceId, displayName, authenticated = true)
+        val info = SessionInfo(userId, deviceId, displayName, authenticated = true)
+        _session.value = info
         rememberSelf(userId, deviceId)
-        return Result.success(_session.value)
+        tokens.saveSession(PersistedSession(userId, deviceId, displayName))
+        return Result.success(info)
+    }
+
+    /** Reuse the device registered for our stable on-device identity; avoid churn. */
+    private suspend fun ensureDeviceId(): String {
+        val persisted = tokens.loadSession()?.deviceId?.takeIf { it.isNotBlank() }
+        val mine = runCatching { api.myDevices() }.getOrNull().orEmpty()
+        persisted?.let { id -> if (mine.any { it.device_id == id }) return id }
+        val identityHex = hex(identityManager.ensureIdentity().identity.x25519Public)
+        mine.firstOrNull { it.identity_pubkey.equals(identityHex, ignoreCase = true) }
+            ?.let { return it.device_id }
+        return registerDevice()
     }
 
     private fun subjectFromJwt(token: String): String = try {

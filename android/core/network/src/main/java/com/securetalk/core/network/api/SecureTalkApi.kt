@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.Path
 import retrofit2.http.Query
@@ -20,6 +21,9 @@ interface SecureTalkApi {
 
     @POST("auth/login")
     suspend fun login(@Body body: LoginRequest): AuthResponse
+
+    @GET("auth/me")
+    suspend fun me(): MeResponse
 
     @POST("auth/refresh")
     suspend fun refresh(@Body body: RefreshRequest): AuthResponse
@@ -51,6 +55,12 @@ interface SecureTalkApi {
 
     @DELETE("channels/{id}")
     suspend fun deleteChannel(@Path("id") id: String): retrofit2.Response<Unit>
+
+    @PATCH("channels/{id}")
+    suspend fun setChannelEnabled(
+        @Path("id") id: String,
+        @Body body: ChannelEnabledRequest,
+    ): ChannelResponse
 
     @POST("channels/{id}/join")
     suspend fun joinChannel(@Path("id") id: String, @Body body: JoinRequest): ChannelResponse
@@ -100,6 +110,9 @@ data class RegisterRequest(val display_name: String, val password: String? = nul
 
 @Serializable
 data class LoginRequest(val display_name: String, val password: String? = null)
+
+@Serializable
+data class MeResponse(val user_id: String, val display_name: String, val role: String = "user")
 
 @Serializable
 data class RefreshRequest(val refresh_token: String)
@@ -162,7 +175,11 @@ data class ChannelResponse(
     val member_count: Int = 1,
     val epoch: Long = 0,
     val created_at: Long = 0,
+    val enabled: Boolean = false,
 )
+
+@Serializable
+data class ChannelEnabledRequest(val enabled: Boolean)
 
 @Serializable
 data class JoinRequest(val invite_code: String)

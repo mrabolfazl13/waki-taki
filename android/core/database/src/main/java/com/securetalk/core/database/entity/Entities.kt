@@ -14,6 +14,7 @@ data class ChannelEntity(
     val epoch: Long,
     val isOwner: Boolean,
     val lastActiveAt: Long,
+    val enabled: Boolean = true,
 )
 
 @Entity(tableName = "members", primaryKeys = ["channelId", "userId"])

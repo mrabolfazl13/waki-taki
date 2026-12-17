@@ -10,7 +10,9 @@ import com.securetalk.core.common.domain.CommunicationTransport
 import com.securetalk.core.common.protocol.WsCommand
 import com.securetalk.core.common.protocol.WsEvent
 import com.securetalk.core.common.protocol.WsProtocol
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,6 +21,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -27,14 +32,21 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Shared WebSocket plumbing for OnlineTransport and LocalTransport.
  * Text frames = JSON envelopes (`{"type": "...", "data": {...}}`); binary frames
  * = media packets (`epoch(4)|sender(16)|seq(4)|ciphertext`) per ARCHITECTURE §6.
  *
- * Automatic reconnection with exponential backoff; security sessions are
- * re-established by ConnectionMonitor on transport switch (never silently).
+ * Connection lifecycle guarantees:
+ *  - [connect] reports success only after the handshake completed (`onOpen`), so a
+ *    caller can never believe it is connected while the server has not accepted it.
+ *  - Server-initiated closes (token expiry, hub restart, network flap) are retried
+ *    with exponential backoff; only a user [disconnect] or a revoked device
+ *    (close 4403) stops the loop.
+ *  - Close 4401 means the access token was rejected: [onAuthRejected] gets one
+ *    chance to refresh it before the socket is re-opened.
  */
 abstract class BaseWsTransport(
     protected val client: OkHttpClient,
@@ -53,43 +65,117 @@ abstract class BaseWsTransport(
     private var reconnectAttempt = 0
     @Volatile protected var activeChannel: ChannelId? = null
 
+    /** Completed by onOpen/onFailure/onClosed so `connect()` can await the handshake. */
+    private val openSignal = AtomicReference<CompletableDeferred<Boolean>?>(null)
+    private val connectMutex = Mutex()
+    private var reconnectJob: Job? = null
+
+    /** Set when the server rejected our token and no refresh was possible. */
+    @Volatile private var authBlocked = false
+
     /** URL and per-mode auth for the WS endpoint. */
     protected abstract fun buildRequest(): Request
     protected open fun onOpenHook() = Unit
     protected open fun maxReconnectAttempts(): Int = Int.MAX_VALUE
 
-    override suspend fun connect(): Result<Unit> {
+    /**
+     * Called when the server rejects the handshake token (close 4401).
+     * Return true when a fresh token was obtained and the socket may be retried.
+     */
+    protected open suspend fun onAuthRejected(): Boolean = false
+
+    /** Offline transports supply these so the host can show a named approval request. */
+    protected open val joinDisplayName: String get() = ""
+    protected open val joinChannelName: String get() = ""
+    protected open fun nextJoinRequestId(): String = ""
+
+    override suspend fun connect(): Result<Unit> = connectMutex.withLock {
         userInitiatedClose.set(false)
-        if (_state.value == TransportState.CONNECTED || _state.value == TransportState.CONNECTING) {
-            return Result.success(Unit)
+        authBlocked = false
+        when (_state.value) {
+            TransportState.CONNECTED -> return@withLock Result.success(Unit)
+            TransportState.CONNECTING -> {
+                // Someone else (reconnect loop or another caller) is mid-handshake.
+                val pending = openSignal.get()
+                    ?: return@withLock Result.failure(IllegalStateException("Connecting"))
+                val opened = withTimeoutOrNull(HANDSHAKE_TIMEOUT_MS) { pending.await() } ?: false
+                return@withLock if (opened) {
+                    Result.success(Unit)
+                } else {
+                    Result.failure(IllegalStateException("WebSocket handshake failed"))
+                }
+            }
+            else -> Unit
         }
-        _state.value = TransportState.CONNECTING
+        openSocket()
+    }
+
+    /** Opens the socket and suspends until the handshake succeeds or fails. */
+    private suspend fun openSocket(): Result<Unit> {
+        if (_state.value == TransportState.CONNECTED) return Result.success(Unit)
+
         val request = try {
             buildRequest()
         } catch (e: Exception) {
             _state.value = TransportState.DISCONNECTED
             return Result.failure(e)
         }
-        webSocket = client.newWebSocket(request, listener)
-        return Result.success(Unit)
+
+        val signal = CompletableDeferred<Boolean>()
+        openSignal.set(signal)
+        _state.value = TransportState.CONNECTING
+
+        val socket = try {
+            client.newWebSocket(request, listener)
+        } catch (e: Exception) {
+            openSignal.compareAndSet(signal, null)
+            _state.value = TransportState.DISCONNECTED
+            return Result.failure(e)
+        }
+        webSocket = socket
+
+        val opened = withTimeoutOrNull(HANDSHAKE_TIMEOUT_MS) { signal.await() } ?: false
+        if (opened) return Result.success(Unit)
+
+        // Handshake failed or timed out: drop the half-open socket and retry.
+        if (!userInitiatedClose.get() && !authBlocked) {
+            runCatching { socket.cancel() }
+            _state.value = TransportState.RECONNECTING
+            scheduleReconnect()
+        }
+        return Result.failure(IllegalStateException("WebSocket handshake failed"))
     }
 
     override suspend fun disconnect() {
         userInitiatedClose.set(true)
+        reconnectJob?.cancel()
+        reconnectJob = null
+        openSignal.getAndSet(null)?.complete(false)
         webSocket?.close(1000, "client disconnect")
         webSocket = null
         _state.value = TransportState.DISCONNECTED
     }
 
     override suspend fun send(command: WsCommand): Result<Unit> {
-        val ws = webSocket ?: return Result.failure(IllegalStateException("Not connected"))
+        val ws = webSocket
+        if (ws == null) {
+            onSocketDead()
+            return Result.failure(IllegalStateException("Not connected"))
+        }
         val text = WsProtocol.encode(command)
-        return if (ws.send(text)) Result.success(Unit) else Result.failure(IllegalStateException("Send failed"))
+        if (ws.send(text)) return Result.success(Unit)
+        // OkHttp returns false once the socket is closed/failed: recover in background.
+        onSocketDead()
+        return Result.failure(IllegalStateException("Send failed"))
     }
 
     override suspend fun sendMedia(packet: MediaPacket) {
-        val ws = webSocket ?: return
-        ws.send(MediaPacketCodec.encode(packet).toByteString())
+        val ws = webSocket
+        if (ws == null) {
+            onSocketDead()
+            return
+        }
+        if (!ws.send(MediaPacketCodec.encode(packet).toByteString())) onSocketDead()
     }
 
     override suspend fun sendKeyEnvelope(envelope: KeyEnvelope): Result<Unit> {
@@ -114,17 +200,39 @@ abstract class BaseWsTransport(
         val channel = activeChannel ?: return
         val id = deviceId
         if (id.isBlank() || webSocket == null) return
-        scope.launch { send(WsCommand.Join(channel, DeviceId(id))) }
+        scope.launch {
+            send(
+                WsCommand.Join(
+                    channelId = channel,
+                    deviceId = DeviceId(id),
+                    displayName = joinDisplayName,
+                    requestId = nextJoinRequestId(),
+                    channelName = joinChannelName,
+                ),
+            )
+        }
     }
 
     protected fun emit(event: WsEvent) {
         _events.tryEmit(event)
     }
 
+    /** A closed/failed socket must never keep looking "connected" to the UI. */
+    private fun onSocketDead() {
+        if (userInitiatedClose.get()) return
+        if (_state.value == TransportState.CONNECTED || _state.value == TransportState.CONNECTING) {
+            _state.value = TransportState.RECONNECTING
+        }
+        // Only recover from a state that expects a live socket; a DISCONNECTED
+        // transport (no token yet, revoked device) must not spin a retry loop.
+        if (_state.value == TransportState.RECONNECTING) scheduleReconnect()
+    }
+
     private val listener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             reconnectAttempt = 0
             _state.value = TransportState.CONNECTED
+            openSignal.getAndSet(null)?.complete(true)
             onOpenHook()
             // Re-join after reconnect: the server drops all state for the old socket.
             sendJoinIfPossible()
@@ -139,33 +247,73 @@ abstract class BaseWsTransport(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            _state.value = TransportState.DISCONNECTED
+            if (userInitiatedClose.get()) {
+                openSignal.getAndSet(null)?.complete(false)
+                _state.value = TransportState.DISCONNECTED
+                return
+            }
+            // 4403 = device revoked: retrying would loop forever.
+            if (code == CLOSE_DEVICE_REVOKED) {
+                openSignal.getAndSet(null)?.complete(false)
+                _state.value = TransportState.DISCONNECTED
+                return
+            }
+            if (code == CLOSE_INVALID_TOKEN) {
+                // Access token rejected: refresh once, then re-open with the new token.
+                openSignal.getAndSet(null)?.complete(false)
+                _state.value = TransportState.RECONNECTING
+                scope.launch {
+                    val refreshed = runCatching { onAuthRejected() }.getOrDefault(false)
+                    if (refreshed) {
+                        connect()
+                    } else {
+                        // No usable token (logged out / refresh revoked): stop retrying,
+                        // otherwise every backoff round spams the server with a 4401.
+                        authBlocked = true
+                        _state.value = TransportState.DISCONNECTED
+                    }
+                }
+                return
+            }
+            openSignal.getAndSet(null)?.complete(false)
+            _state.value = TransportState.RECONNECTING
+            scheduleReconnect()
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            if (userInitiatedClose.get()) return
+            openSignal.getAndSet(null)?.complete(false)
+            if (userInitiatedClose.get()) {
+                _state.value = TransportState.DISCONNECTED
+                return
+            }
             _state.value = TransportState.RECONNECTING
             scheduleReconnect()
         }
     }
 
     private fun scheduleReconnect() {
-        scope.launch {
-            val attempts = ++reconnectAttempt
-            if (attempts > maxReconnectAttempts()) {
-                _state.value = TransportState.DISCONNECTED
-                return@launch
-            }
-            // exponential backoff, capped at 30 s
-            val backoffMs = minOf(500L * (1L shl minOf(attempts, 6)), 30_000L)
-            delay(backoffMs)
-            if (!userInitiatedClose.get()) {
-                _state.value = TransportState.CONNECTING
-                runCatching { webSocket = client.newWebSocket(buildRequest(), listener) }
-                    .onFailure { scheduleReconnect() }
+        if (userInitiatedClose.get() || authBlocked) return
+        if (reconnectJob?.isActive == true) return
+        reconnectJob = scope.launch {
+            while (!userInitiatedClose.get() && !authBlocked) {
+                val attempt = ++reconnectAttempt
+                if (attempt > maxReconnectAttempts()) {
+                    _state.value = TransportState.DISCONNECTED
+                    return@launch
+                }
+                // exponential backoff, capped at 30 s
+                delay(minOf(500L * (1L shl minOf(attempt, 6)), 30_000L))
+                if (userInitiatedClose.get() || authBlocked) return@launch
+                if (openSocket().isSuccess) return@launch
             }
         }
     }
 
     protected fun DeviceId.id(): String = value
+
+    private companion object {
+        const val HANDSHAKE_TIMEOUT_MS = 12_000L
+        const val CLOSE_INVALID_TOKEN = 4401
+        const val CLOSE_DEVICE_REVOKED = 4403
+    }
 }

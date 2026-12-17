@@ -39,6 +39,8 @@ data class ChannelInfo(
     val isLocal: Boolean,
     val epoch: Long = 0L,
     val isOwner: Boolean = false,
+    /** Owner-controlled PTT gate: members may listen while it is off, but not speak. */
+    val enabled: Boolean = true,
 )
 
 data class InvitePayload(

@@ -5,18 +5,26 @@ import androidx.lifecycle.viewModelScope
 import com.securetalk.core.common.domain.AudioEngine
 import com.securetalk.core.common.domain.ChannelManager
 import com.securetalk.core.common.domain.ConnectionMonitor
+import com.securetalk.core.common.domain.FloorDeniedException
+import com.securetalk.core.common.domain.FloorTimeoutException
 import com.securetalk.core.common.domain.GroupKeyManager
 import com.securetalk.core.common.domain.ParticipantPresence
 import com.securetalk.core.common.domain.PushToTalkController
 import com.securetalk.core.common.model.AudioRoute
 import com.securetalk.core.common.model.ChannelId
+import com.securetalk.core.common.model.ChannelInfo
 import com.securetalk.core.common.model.ConnectionState
 import com.securetalk.core.common.model.FloorState
 import com.securetalk.core.common.model.Member
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -39,6 +47,21 @@ class ChannelViewModel @Inject constructor(
 
     private val _activeChannelId = MutableStateFlow<ChannelId?>(null)
     val activeChannelId: StateFlow<ChannelId?> = _activeChannelId.asStateFlow()
+
+    /** Live channel metadata (including the owner's PTT gate) from the Room cache. */
+    val activeChannel: StateFlow<ChannelInfo?> = _activeChannelId
+        .flatMapLatest { id ->
+            if (id == null) {
+                flowOf<ChannelInfo?>(null)
+            } else {
+                channelManager.channels.map { list -> list.firstOrNull { it.id == id } }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val channelEnabled: StateFlow<Boolean> = activeChannel
+        .map { it?.enabled ?: true }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
@@ -63,6 +86,16 @@ class ChannelViewModel @Inject constructor(
         }
     }
 
+    /** Owner-only: open/close PTT for the whole channel. */
+    fun setChannelEnabled(enabled: Boolean) {
+        val id = _activeChannelId.value ?: return
+        viewModelScope.launch {
+            channelManager.setChannelEnabled(id, enabled)
+                .onSuccess { _lastError.value = null }
+                .onFailure { _lastError.value = "تغییر وضعیت کانال ناموفق بود: ${it.message}" }
+        }
+    }
+
     fun rotateEpoch() {
         viewModelScope.launch {
             val id = _activeChannelId.value ?: return@launch
@@ -75,12 +108,31 @@ class ChannelViewModel @Inject constructor(
     /** PTT press: permission must be granted by the UI before calling. */
     fun onPttDown(micGranted: Boolean) {
         if (!micGranted) {
-            _lastError.value = "Microphone permission required"
+            _lastError.value = "دسترسی میکروفون داده نشده است."
+            return
+        }
+        if (connectionMonitor.state.value == ConnectionState.OFFLINE) {
+            _lastError.value = "اتصال به سرور قطع است؛ شبکه را بررسی کنید."
+            return
+        }
+        if (!channelEnabled.value) {
+            _lastError.value = "کانال خاموش است؛ تا زمانی که سازنده آن را روشن کند، صحبت ممکن نیست."
             return
         }
         viewModelScope.launch {
-            ptt.press()
-                .onFailure { _lastError.value = it.message }
+            ptt.press().onFailure { error ->
+                _lastError.value = when (error) {
+                    is FloorDeniedException -> "کف صحبت رد شد: ${error.reason}"
+                    is FloorTimeoutException -> "پاسخی از سرور نیامد؛ دوباره تلاش کنید."
+                    else -> when {
+                        error.message?.contains("Transport", ignoreCase = true) == true ->
+                            "اتصال صوتی برقرار نشد؛ چند لحظه بعد دوباره تلاش کنید."
+                        error.message?.contains("No active channel", ignoreCase = true) == true ->
+                            "کانال فعالی انتخاب نشده است."
+                        else -> error.message ?: "خطای نامشخص در شروع ارسال"
+                    }
+                }
+            }
         }
     }
 

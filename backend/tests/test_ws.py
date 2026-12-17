@@ -87,6 +87,7 @@ def _join_channel_nonadmin(tc: TestClient):
     h = {"Authorization": f"Bearer {owner['access_token']}"}
     r = tc.post("/api/v1/channels", headers=h, json={"name": "nchan"})
     cid = r.json()["id"]
+    tc.patch(f"/api/v1/channels/{cid}", headers=h, json={"enabled": True})
     r = tc.post(f"/api/v1/channels/{cid}/invites", headers=h)
     invite = r.json()["invite_code"]
     r = tc.post(
@@ -106,6 +107,7 @@ def _join_channel(tc: TestClient):
     h = {"Authorization": f"Bearer {owner['access_token']}"}
     r = tc.post("/api/v1/channels", headers=h, json={"name": "wschan"})
     cid = r.json()["id"]
+    tc.patch(f"/api/v1/channels/{cid}", headers=h, json={"enabled": True})
     r = tc.post(f"/api/v1/channels/{cid}/invites", headers=h)
     invite = r.json()["invite_code"]
     r = tc.post(
@@ -136,6 +138,63 @@ def _join_two(ws_conn_owner, ws_conn_member, ctx):
     j1 = _recv_until(ws_conn_owner, {"joined"})
     j2 = _recv_until(ws_conn_member, {"joined"})
     assert j1["type"] == "joined" and j2["type"] == "joined"
+
+
+class TestChannelEnabledGate:
+    def test_ptt_blocked_until_owner_opens_channel(self, ws):
+        """New channels are closed: floor and media are rejected until PATCH enabled."""
+        owner = _register(ws, "gateown")
+        member = _register(ws, "gatemem")
+        oh = {"Authorization": f"Bearer {owner['access_token']}"}
+        mh = {"Authorization": f"Bearer {member['access_token']}"}
+        r = ws.post("/api/v1/channels", headers=oh, json={"name": "gatechan"})
+        assert r.status_code == 201 and r.json()["enabled"] is False, r.text
+        cid = r.json()["id"]
+        invite = ws.post(f"/api/v1/channels/{cid}/invites", headers=oh).json()["invite_code"]
+        assert ws.post(
+            f"/api/v1/channels/{cid}/join", headers=mh, json={"invite_code": invite}
+        ).status_code == 200
+        odev, mdev = _make_device(ws, oh), _make_device(ws, mh)
+
+        with ws.websocket_connect(f"/ws?token={owner['access_token']}") as w1, \
+             ws.websocket_connect(f"/ws?token={member['access_token']}") as w2:
+            _join_two(w1, w2, {"cid": cid, "owner_dev": odev, "member_dev": mdev})
+            w2.send_json({"type": "floor.request", "data": {"channel_id": cid}})
+            denied = _recv_until(w2, {"floor.denied"})
+            assert denied["data"]["reason"] == "channel_disabled"
+
+            w1.send_bytes(MEDIA_HEADER.pack(1, bytes.fromhex(odev), 1) + b"closed")
+            err = _recv_until(w1, {"error"})
+            assert err["data"]["code"] == "channel_disabled"
+
+            # Only the owner may open it; the change reaches live sockets.
+            assert ws.patch(
+                f"/api/v1/channels/{cid}", headers=mh, json={"enabled": True}
+            ).status_code == 403
+            assert ws.patch(
+                f"/api/v1/channels/{cid}", headers=oh, json={"enabled": True}
+            ).status_code == 200
+            _recv_until(w1, {"channel.event"})
+            w1.send_json({"type": "floor.request", "data": {"channel_id": cid}})
+            granted = _recv_until(w1, {"floor.granted", "floor.denied"})
+            assert granted["type"] == "floor.granted"
+
+    def test_disabling_channel_clears_floor(self, ws):
+        ctx = _join_channel(ws)
+        cid, odev = ctx["cid"], ctx["owner_dev"]
+        oh = {"Authorization": f"Bearer {ctx['owner']['access_token']}"}
+        with ws.websocket_connect(f"/ws?token={ctx['owner']['access_token']}") as w1:
+            w1.send_json({"type": "join", "data": {"channel_id": cid, "device_id": odev}})
+            _recv_until(w1, {"joined"})
+            w1.send_json({"type": "floor.request", "data": {"channel_id": cid}})
+            _recv_until(w1, {"floor.granted"})
+            assert ws.patch(
+                f"/api/v1/channels/{cid}", headers=oh, json={"enabled": False}
+            ).status_code == 200
+            _recv_until(w1, {"channel.event"})
+            w1.send_json({"type": "floor.request", "data": {"channel_id": cid}})
+            denied = _recv_until(w1, {"floor.denied"})
+            assert denied["data"]["reason"] == "channel_disabled"
 
 
 class TestFloorControl:

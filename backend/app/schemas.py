@@ -48,13 +48,23 @@ class SignupInviteOut(BaseModel):
 
 class LoginIn(BaseModel):
     display_name: str
-    password: str
+    # Accounts created without a password log in with the display name alone;
+    # the signup invite is the registration gate and the session stays signed in.
+    password: str = ""
 
 
 class TokenPair(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
+
+
+class MeOut(BaseModel):
+    """Identity used by clients to restore a persisted session on cold start."""
+
+    user_id: str
+    display_name: str
+    role: str
 
 
 class RefreshIn(BaseModel):
@@ -117,6 +127,13 @@ class ChannelOut(BaseModel):
     member_count: int = 0
     is_owner: bool = False
     created_at: int = 0
+    enabled: bool = False
+
+
+class ChannelEnabledIn(BaseModel):
+    """Owner-controlled PTT gate. Strict bool avoids truthy strings like 'false'."""
+
+    enabled: StrictBool
 
 
 class JoinIn(BaseModel):

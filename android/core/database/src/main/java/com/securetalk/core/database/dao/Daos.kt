@@ -30,6 +30,9 @@ interface ChannelDao {
 
     @Query("UPDATE channels SET epoch = :epoch WHERE id = :id")
     suspend fun updateEpoch(id: String, epoch: Long)
+
+    @Query("UPDATE channels SET enabled = :enabled WHERE id = :id")
+    suspend fun updateEnabled(id: String, enabled: Boolean)
 }
 
 @Dao
