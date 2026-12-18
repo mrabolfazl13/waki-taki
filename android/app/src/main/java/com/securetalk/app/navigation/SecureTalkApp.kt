@@ -85,6 +85,10 @@ fun SecureTalkApp(
     val context = LocalContext.current
     val appStart: AppStartViewModel = hiltViewModel()
     val startDestination by appStart.startDestination.collectAsState()
+    // Live authentication flag: the mode-selection screen is unreachable without a
+    // session, and the check stays honest if the token is revoked meanwhile.
+    val session by appStart.session.collectAsState()
+    val authenticated = session.authenticated
 
     if (startDestination == null) {
         // One /auth/me round-trip: no login screen flash for a persisted session.
@@ -122,13 +126,24 @@ fun SecureTalkApp(
             WelcomeScreen(onGetStarted = { navController.navigate(Routes.PERMISSIONS) })
         }
         composable(Routes.PERMISSIONS) {
-            PermissionsScreen(onGranted = { navController.navigate(Routes.MODE_SELECT) })
+            // Login comes first: the connection mode (internet/offline) is chosen
+            // only after the account is authenticated, so the offline branch still
+            // has tokens to work with.
+            PermissionsScreen(onGranted = { navController.navigate(Routes.LOGIN) })
         }
         composable(Routes.MODE_SELECT) {
-            ModeSelectScreen(
-                onPickInternet = { navController.navigate(Routes.LOGIN) },
-                onPickLocal = { navController.navigate(Routes.HOST_SETUP) },
-            )
+            if (!authenticated) {
+                // Mode choice without a session is meaningless; send to login.
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    navController.navigate(Routes.LOGIN) { popUpTo(0) }
+                }
+            } else {
+                ModeSelectScreen(
+                    onPickInternet = { navController.navigate(Routes.HOME) { popUpTo(0) } },
+                    onPickLocal = { navController.navigate(Routes.HOST_SETUP) },
+                    onSkip = { navController.navigate(Routes.HOME) { popUpTo(0) } },
+                )
+            }
         }
 
         // ---- authentication (3) ----------------------------------------------------------
@@ -145,7 +160,9 @@ fun SecureTalkApp(
             )
         }
         composable(Routes.DEVICE_VERIFY) {
-            DeviceVerificationScreen(onDone = { navController.navigate(Routes.HOME) { popUpTo(0) } })
+            DeviceVerificationScreen(
+                onDone = { navController.navigate(Routes.MODE_SELECT) { popUpTo(0) } },
+            )
         }
 
         // ---- home (1) ---------------------------------------------------------------------
@@ -252,12 +269,20 @@ fun SecureTalkApp(
 
         // ---- local network (3) ------------------------------------------------------------------
         composable(Routes.HOST_SETUP) {
-            HostSetupScreen(
-                onStartService = { LocalHostService.start(context) },
-                onStopService = { LocalHostService.stop(context) },
-                onGoHotspot = { navController.navigate(Routes.HOTSPOT_GUIDE) },
-                onGoJoin = { navController.navigate(Routes.localJoin()) },
-            )
+            // Same gate as mode selection: the offline link also relies on an
+            // authenticated device (one login, then it works with no network).
+            if (!authenticated) {
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    navController.navigate(Routes.LOGIN) { popUpTo(0) }
+                }
+            } else {
+                HostSetupScreen(
+                    onStartService = { LocalHostService.start(context) },
+                    onStopService = { LocalHostService.stop(context) },
+                    onGoHotspot = { navController.navigate(Routes.HOTSPOT_GUIDE) },
+                    onGoJoin = { navController.navigate(Routes.localJoin()) },
+                )
+            }
         }
         composable(Routes.HOTSPOT_GUIDE) {
             HotspotGuideScreen(onBack = { navController.popBackStack() })

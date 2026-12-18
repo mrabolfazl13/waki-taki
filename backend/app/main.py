@@ -22,7 +22,7 @@ log = logging.getLogger("securetalk.main")
 
 # Product-wide release version. Keep in sync with CHANGELOG.md, web/package.json
 # and android/app/build.gradle.kts (versionName). See CHANGELOG.md for the rule.
-APP_VERSION = "0.1.4"
+APP_VERSION = "0.1.5"
 
 
 def _assert_prod_settings() -> None:

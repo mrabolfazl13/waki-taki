@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.securetalk.core.database.data.SettingsRepository
 import com.securetalk.core.network.impl.AuthRepository
+import com.securetalk.core.network.impl.SessionInfo
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -18,6 +19,10 @@ import javax.inject.Inject
  * Tokens alone survive a restart; the in-memory session does not. Verifying the
  * stored token with /auth/me restores the identity so an already registered
  * device goes straight to Home instead of being asked for the invite code again.
+ *
+ * Order of the flow is fixed: welcome -> permissions -> LOGIN -> device
+ * verification -> mode selection. Login always precedes the choice between the
+ * internet and offline links.
  */
 @HiltViewModel
 class AppStartViewModel @Inject constructor(
@@ -28,12 +33,19 @@ class AppStartViewModel @Inject constructor(
     private val _startDestination = MutableStateFlow<String?>(null)
     val startDestination: StateFlow<String?> = _startDestination.asStateFlow()
 
+    /** Live session, so screens can verify authentication without a round-trip. */
+    val session: StateFlow<SessionInfo> = auth.session
+
     init {
         viewModelScope.launch {
             auth.restoreSession()
             val onboarded = settings.settings.first().onboarded
             _startDestination.value = when {
-                auth.session.value.authenticated -> "home"
+                // Logged in and already past onboarding -> straight to the app.
+                auth.session.value.authenticated && onboarded -> "home"
+                // Logged in but never picked a mode (e.g. killed mid-onboarding):
+                // resume at the mode step instead of asking for credentials again.
+                auth.session.value.authenticated -> "onboarding/mode"
                 onboarded -> "auth/login"
                 else -> "onboarding/welcome"
             }

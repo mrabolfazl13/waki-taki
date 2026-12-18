@@ -392,3 +392,19 @@
   signed APK + AAB (same key SHA-256 e0d426f0…e2de75).
 - Remaining: host must stay reachable for reconnect (endpoint not persisted per
   channel yet); QR scanner needs an on-device camera smoke test.
+
+### T-6.A5 - Login before connection-mode selection (v0.1.5)
+- Status: DONE - the app now authenticates first, then asks for the link type.
+- New flow: welcome -> permissions -> LOGIN/REGISTER -> device verification ->
+  mode selection (internet / offline) -> home or local host setup.
+- `PermissionsScreen.onGranted` goes to `Routes.LOGIN`; `DeviceVerificationScreen.onDone`
+  goes to `Routes.MODE_SELECT` (popUpTo(0)) instead of straight to `HOME`.
+- `ModeSelectScreen` gained `onSkip` and now persists `onboarded` on every choice
+  (both cards + "decide later"), so the pick is remembered. Internet -> HOME,
+  offline -> HOST_SETUP, skip -> HOME.
+- Auth gate: `SecureTalkApp` collects `AppStartViewModel.session` and redirects
+  `MODE_SELECT` / `HOST_SETUP` to `LOGIN` when `!authenticated`.
+- `AppStartViewModel` start destination: authenticated AND onboarded -> home;
+  authenticated but not onboarded -> `onboarding/mode`; onboarded -> `auth/login`;
+  else welcome. `session` exposed as `StateFlow<SessionInfo>`.
+- Version: versionCode 6 / 0.1.5, backend `APP_VERSION=0.1.5`, web `0.1.5`.

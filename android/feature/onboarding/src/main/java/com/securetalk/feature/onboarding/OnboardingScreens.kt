@@ -177,11 +177,19 @@ fun PermissionsScreen(
     }
 }
 
-/** Screen 3/3: Mode selection — internet vs local. */
+/**
+ * Screen 3/3: Mode selection — internet vs local.
+ *
+ * Reached only AFTER a successful login (welcome -> permissions -> login ->
+ * device verification -> here), so both branches already have an authenticated
+ * session: the offline branch reuses those cached tokens and keeps working with
+ * no network at all.
+ */
 @Composable
 fun ModeSelectScreen(
     onPickInternet: () -> Unit,
     onPickLocal: () -> Unit,
+    onSkip: () -> Unit,
     viewModel: OnboardingViewModel = hiltViewModel(),
 ) {
     val t = stTokens()
@@ -191,9 +199,18 @@ fun ModeSelectScreen(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("حالت را انتخاب کنید", style = MaterialTheme.typography.headlineMedium)
+        Text("حالت اتصال را انتخاب کنید", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "ورود شما ثبت شد. حالا مشخص کنید گفتگو از چه مسیری برقرار شود.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = t.greyText,
+        )
         Spacer(Modifier.height(20.dp))
-        StCard(Modifier.fillMaxWidth(), accent = t.lime, onClick = onPickInternet) {
+        StCard(Modifier.fillMaxWidth(), accent = t.lime, onClick = {
+            viewModel.completeOnboarding()
+            onPickInternet()
+        }) {
             Text("حالت اینترنت", style = MaterialTheme.typography.labelLarge, color = t.lime)
             Spacer(Modifier.height(6.dp))
             Text(
@@ -202,7 +219,10 @@ fun ModeSelectScreen(
             )
         }
         Spacer(Modifier.height(12.dp))
-        StCard(Modifier.fillMaxWidth(), accent = t.teal, onClick = onPickLocal) {
+        StCard(Modifier.fillMaxWidth(), accent = t.teal, onClick = {
+            viewModel.completeOnboarding()
+            onPickLocal()
+        }) {
             Text("حالت آفلاین", style = MaterialTheme.typography.labelLarge, color = t.teal)
             Spacer(Modifier.height(6.dp))
             Text(
@@ -211,10 +231,12 @@ fun ModeSelectScreen(
             )
         }
         Spacer(Modifier.height(24.dp))
-        viewModel // touch to keep VM alive for onboarding completion
         StButton(
             "بعداً تصمیم می‌گیرم",
-            { viewModel.completeOnboarding() },
+            {
+                viewModel.completeOnboarding()
+                onSkip()
+            },
             Modifier.fillMaxWidth(),
             style = StButtonStyle.Ghost,
         )
