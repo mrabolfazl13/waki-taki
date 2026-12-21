@@ -43,6 +43,7 @@ class ConnectionMonitorImpl(
     private val localTransport: LocalTransport,
     private val sessionManager: SecureSessionManager,
     private val nsd: NsdDiscovery,
+    private val settings: com.securetalk.core.database.data.SettingsRepository,
     private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
 ) : ConnectionMonitor {
 
@@ -204,6 +205,9 @@ class ConnectionMonitorImpl(
         return try {
             onlineTransport.disconnect()
             localTransport.updateEndpoint(host.address, host.port)
+            // Remembered so a channel picked after a restart still reaches the same
+            // host instead of the 127.0.0.1 default (which silently failed).
+            runCatching { settings.setLocalHost(host.address, host.port) }
             sessionManager.resetAll() // §3.4/§8: transport switch re-runs session establishment
             mode = Mode.LOCAL
             val result = localTransport.connect()

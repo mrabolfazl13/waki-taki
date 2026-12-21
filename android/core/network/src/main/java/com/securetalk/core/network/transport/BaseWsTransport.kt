@@ -196,7 +196,7 @@ abstract class BaseWsTransport(
     }
 
     /** Backend/local host require an explicit join before floor or media (§6). */
-    protected fun sendJoinIfPossible() {
+    protected open fun sendJoinIfPossible() {
         val channel = activeChannel ?: return
         val id = deviceId
         if (id.isBlank() || webSocket == null) return
@@ -216,6 +216,9 @@ abstract class BaseWsTransport(
     protected fun emit(event: WsEvent) {
         _events.tryEmit(event)
     }
+
+    /** Hook for transport-specific bookkeeping before an event is published. */
+    protected open fun onIncomingEvent(event: WsEvent) = Unit
 
     /** A closed/failed socket must never keep looking "connected" to the UI. */
     private fun onSocketDead() {
@@ -239,7 +242,10 @@ abstract class BaseWsTransport(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            WsProtocol.decode(text)?.let { emit(it) }
+            WsProtocol.decode(text)?.let {
+                onIncomingEvent(it)
+                emit(it)
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {

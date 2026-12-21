@@ -89,6 +89,12 @@ class LocalHostServer(
     private val deviceChannels = ConcurrentHashMap<String, MutableSet<String>>()
     /** deviceId -> display name, for the roster advertised to guests. */
     private val deviceNames = ConcurrentHashMap<String, String>()
+    /**
+     * Channels the host operator joined with this device. Kept separately from
+     * [deviceChannels] so the roster can list the host as a real member from the
+     * moment it picks a channel (its WS self-join may land a moment later).
+     */
+    private val hostChannels = ConcurrentHashMap.newKeySet<String>()
     /** "channelId|deviceId" of members the host cut off; media/floor dropped. */
     private val revokedMembers = ConcurrentHashMap.newKeySet<String>()
     private var engine: ApplicationEngine? = null
@@ -134,6 +140,17 @@ class LocalHostServer(
     var boundPort: Int = -1
         private set
 
+    /**
+     * Loopback endpoint for the host device itself.
+     *
+     * The hosting phone is not special on the wire: it joins its own server over
+     * `127.0.0.1` exactly like a guest. Without this self-session it had no entry in
+     * [sessions], so `hasJoined` was false, `floor.request` was rejected and
+     * [handleBinary] dropped its audio — the host could hear nobody and speak never.
+     */
+    fun loopbackEndpoint(): LocalHostInfo? =
+        if (boundPort > 0) LocalHostInfo("میزبان محلی", "127.0.0.1", boundPort) else null
+
     fun start(port: Int = NSD_FALLBACK_PORT): Result<Int> {
         if (engine != null) return Result.success(boundPort)
         return try {
@@ -155,6 +172,7 @@ class LocalHostServer(
         boundPort = -1
         sessions.clear()
         deviceChannels.clear()
+        hostChannels.clear()
         _pendingJoins.value = emptyList()
     }
 
@@ -175,6 +193,29 @@ class LocalHostServer(
                         add(buildJsonObject {
                             put("id", channel.id)
                             put("name", channel.name)
+                        })
+                    }
+                }.toString()
+                call.respondText(body, ContentType.Application.Json)
+            }
+            /**
+             * Approved member devices of one channel. Offline there is no prekey
+             * directory, so a sender needs this list to know WHOM to hand its group
+             * key to; without it the host could hold the floor but nobody could
+             * decrypt its audio.
+             */
+            get("/channels/presence") {
+                val channelId = call.request.queryParameters["channel_id"].orEmpty()
+                if (channelId.isBlank()) {
+                    call.respondText("[]", ContentType.Application.Json)
+                    return@get
+                }
+                val body = buildJsonArray {
+                    rosterFor(channelId).forEach { member ->
+                        add(buildJsonObject {
+                            put("device_id", member.deviceId)
+                            put("display_name", member.displayName)
+                            put("host", member.host)
                         })
                     }
                 }.toString()
@@ -232,6 +273,12 @@ class LocalHostServer(
                 if (channelId.isBlank()) return
                 val displayName = str("display_name").ifBlank { "مهمان" }
                 deviceNames[senderId] = displayName
+                if (ownDeviceId.isNotBlank() && senderId == ownDeviceId) {
+                    // The operator's own device never waits for its own approval.
+                    hostChannels.add(channelId)
+                    acceptJoin(senderId, channelId)
+                    return
+                }
                 val requestId = str("request_id")
                 if (requestId.isBlank()) {
                     // Legacy clients (no approval protocol) keep working.
@@ -322,8 +369,39 @@ class LocalHostServer(
         }
     }
 
-    private fun hasJoined(deviceId: String, channelId: String): Boolean =
-        deviceChannels[deviceId]?.contains(channelId) == true
+    private fun hasJoined(deviceId: String, channelId: String): Boolean {
+        if (deviceChannels[deviceId]?.contains(channelId) == true) return true
+        // The host device is a member through loopback; its WS self-join may not have
+        // landed yet when the operator presses PTT straight after picking a channel.
+        return ownDeviceId.isNotBlank() && deviceId == ownDeviceId && hostChannels.contains(channelId)
+    }
+
+    /**
+     * Host operator picks [channelId] for this device. The UI follows up with a
+     * loopback WS self-join (see [loopbackEndpoint]); this call makes the host an
+     * approved member immediately so the roster, floor and media checks all agree.
+     */
+    fun joinAsHost(channelId: String): Result<Unit> {
+        if (channelId.isBlank()) return Result.failure(IllegalArgumentException("شناسهٔ کانال نامعتبر است"))
+        hostChannels.add(channelId)
+        deviceChannels.computeIfAbsent(ownDeviceId) { ConcurrentHashMap.newKeySet() }.add(channelId)
+        if (ownDeviceId.isNotBlank()) deviceNames[ownDeviceId] = ownDisplayName
+        publishRoster(channelId)
+        return Result.success(Unit)
+    }
+
+    /** Host operator leaves [channelId] (stops hosting / closes the channel). */
+    fun leaveAsHost(channelId: String) {
+        hostChannels.remove(channelId)
+        deviceChannels[ownDeviceId]?.remove(channelId)
+        floor.onDeviceLeft(ownDeviceId).forEach { (id, _) ->
+            scope.launch { broadcastToChannel(id, floorEventJson(id, "idle", null)) }
+        }
+        publishRoster(channelId)
+    }
+
+    /** Channels this host device currently takes part in. */
+    fun hostedChannels(): Set<String> = hostChannels.toSet()
 
     private fun acceptJoin(deviceId: String, channelId: String) {
         deviceChannels.computeIfAbsent(deviceId) { ConcurrentHashMap.newKeySet() }.add(channelId)
@@ -337,10 +415,14 @@ class LocalHostServer(
         }
     }
 
-    /** Approved members of [channelId], including this host device. */
+    /**
+     * Approved members of [channelId], including this host device only when the
+     * operator actually took part in that channel. Listing the host unconditionally
+     * made every guest see a member who could not be heard.
+     */
     private fun rosterFor(channelId: String): List<PresentMember> {
         val members = mutableListOf<PresentMember>()
-        if (ownDeviceId.isNotBlank()) {
+        if (ownDeviceId.isNotBlank() && (hostChannels.contains(channelId) || sessions.containsKey(ownDeviceId))) {
             members += PresentMember(ownDeviceId, ownDisplayName, host = true)
         }
         deviceChannels.forEach { (deviceId, channels) ->
@@ -483,7 +565,7 @@ class LocalHostServer(
             return
         }
         if (packet.sender.value != senderId) return
-        val senderChannels = deviceChannels[senderId].orEmpty()
+        val senderChannels = (deviceChannels[senderId].orEmpty() + hostChannels).toSet()
         // A revoked member's media never reaches the group.
         if (senderChannels.isEmpty() || senderChannels.all { isRevoked(it, senderId) }) return
         if (!floor.holders().containsValue(senderId)) return

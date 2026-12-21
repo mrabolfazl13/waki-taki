@@ -126,6 +126,14 @@ interface ChannelManager {
     suspend fun setChannelEnabled(id: ChannelId, enabled: Boolean): Result<Unit>
     suspend fun members(id: ChannelId): Result<List<Member>>
     suspend fun removeMember(id: ChannelId, userId: DeviceId): Result<Unit>
+
+    /**
+     * Peer devices to hand group sender keys to. Offline there is no prekey
+     * directory, so key distribution uses this explicit list instead of
+     * per-device session establishment; the default keeps online behaviour.
+     */
+    suspend fun peerDevices(id: ChannelId): Result<List<DeviceId>> =
+        members(id).map { list -> list.map { it.deviceId } }
 }
 
 interface ParticipantPresence {

@@ -368,8 +368,9 @@ object AppModule {
         @LocalTransportQualifier local: LocalTransport,
         sessions: SecureSessionManager,
         nsd: NsdDiscovery,
+        settings: com.securetalk.core.database.data.SettingsRepository,
         scope: CoroutineScope,
-    ): ConnectionMonitor = ConnectionMonitorImpl(context, online, local, sessions, nsd, scope)
+    ): ConnectionMonitor = ConnectionMonitorImpl(context, online, local, sessions, nsd, settings, scope)
 
     // ---- audio -----------------------------------------------------------------------------
 

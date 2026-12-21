@@ -408,3 +408,32 @@
   authenticated but not onboarded -> `onboarding/mode`; onboarded -> `auth/login`;
   else welcome. `session` exposed as `StateFlow<SessionInfo>`.
 - Version: versionCode 6 / 0.1.5, backend `APP_VERSION=0.1.5`, web `0.1.5`.
+
+### T-6.A6 - Host can talk, channel list first (v0.1.6)
+- Status: DONE - the hosting device is a normal member now, and picking a channel is
+  an explicit first step.
+- Root cause of "host cannot transmit": `LocalHostServer.sessions` only ever held
+  incoming WS connections, so the host device had no session -> `hasJoined` false ->
+  `floor.request` rejected -> `handleBinary` dropped its packets. Fixed by joining
+  the host's own server over loopback (`LocalHostServer.loopbackEndpoint()` ->
+  `confirmSwitchToLocal(127.0.0.1:port)`), plus `joinAsHost` / `leaveAsHost` /
+  `hostedChannels` so the roster and floor agree even before the socket lands.
+- Optimistic self-join: a `join` frame whose `device_id` equals `ownDeviceId` is
+  accepted without operator approval.
+- `rosterFor` no longer advertises the host unconditionally; it appears only when it
+  actually took part in that channel.
+- Host UI: `HostSetupScreen` got `onEnterChannel` + `LocalNetworkViewModel.hostJoinChannel`,
+  wired to `Routes.ACTIVE_CHANNEL`, so PTT is reachable for the operator.
+- Home: replaced the single `channels.firstOrNull()` hero with a selectable channel
+  list (`HomeViewModel.selectChannel` sets the transport's active channel first);
+  one tap connects and opens the talk screen.
+- Offline key distribution: added `GET /channels/presence?channel_id=` on the local
+  host and `ChannelManager.peerDevices` (default = `members`). `LocalChannelManager`
+  caches the host roster (`cachePeers`) so sender keys have a target list without a
+  prekey directory, which is what previously left listeners unable to decrypt.
+- Endpoint persistence: `SettingsRepository.setLocalHost` / `localHostAddress` +
+  `localHostPort`, written in `confirmSwitchToLocal`, restored in `SessionController`
+  at start (the transport defaults to `127.0.0.1`).
+- `LocalTransport` remembers an approved channel so re-selecting it does not file a
+  duplicate join request.
+- Version: versionCode 7 / 0.1.6, backend `APP_VERSION=0.1.6`, web `0.1.6`.

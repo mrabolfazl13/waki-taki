@@ -90,6 +90,7 @@ fun SecureTalkApp(
     val session by appStart.session.collectAsState()
     val authenticated = session.authenticated
 
+
     if (startDestination == null) {
         // One /auth/me round-trip: no login screen flash for a persisted session.
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -281,6 +282,14 @@ fun SecureTalkApp(
                     onStopService = { LocalHostService.stop(context) },
                     onGoHotspot = { navController.navigate(Routes.HOTSPOT_GUIDE) },
                     onGoJoin = { navController.navigate(Routes.localJoin()) },
+                    onEnterChannel = { id, name ->
+                        // PTT lives in the channel screen; the host needs it too.
+                        navController.navigate(
+                            Routes.ACTIVE_CHANNEL
+                                .replace("{channelId}", id)
+                                .replace("{name}", android.net.Uri.encode(name)),
+                        )
+                    },
                 )
             }
         }

@@ -19,6 +19,9 @@ class SettingsRepository(private val context: Context) {
         val defaultSpeaker: Boolean = false,
         val diagnosticsEnabled: Boolean = true,
         val onboarded: Boolean = false,
+        /** Last confirmed local host endpoint, so offline mode survives a restart. */
+        val localHostAddress: String = "",
+        val localHostPort: Int = 0,
     ) {
         companion object {
             /** Server origin; REST/WS paths are appended by the transports. */
@@ -33,6 +36,8 @@ class SettingsRepository(private val context: Context) {
             defaultSpeaker = prefs[KEY_DEFAULT_SPEAKER] ?: false,
             diagnosticsEnabled = prefs[KEY_DIAGNOSTICS] ?: true,
             onboarded = prefs[KEY_ONBOARDED] ?: false,
+            localHostAddress = prefs[KEY_LOCAL_HOST] ?: "",
+            localHostPort = prefs[KEY_LOCAL_PORT] ?: 0,
         )
     }
 
@@ -42,6 +47,12 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDiagnosticsEnabled(value: Boolean) = context.settingsDataStore.edit { it[KEY_DIAGNOSTICS] = value }
     suspend fun setOnboarded(value: Boolean) = context.settingsDataStore.edit { it[KEY_ONBOARDED] = value }
 
+    /** Remember the host we are actually attached to (offline mode has no DNS). */
+    suspend fun setLocalHost(address: String, port: Int) = context.settingsDataStore.edit {
+        it[KEY_LOCAL_HOST] = address
+        it[KEY_LOCAL_PORT] = port
+    }
+
     suspend fun clear() = context.settingsDataStore.edit { it.clear() }
 
     private companion object {
@@ -50,5 +61,7 @@ class SettingsRepository(private val context: Context) {
         val KEY_DEFAULT_SPEAKER = booleanPreferencesKey("default_speaker")
         val KEY_DIAGNOSTICS = booleanPreferencesKey("diagnostics_enabled")
         val KEY_ONBOARDED = booleanPreferencesKey("onboarded")
+        val KEY_LOCAL_HOST = stringPreferencesKey("local_host_address")
+        val KEY_LOCAL_PORT = androidx.datastore.preferences.core.intPreferencesKey("local_host_port")
     }
 }

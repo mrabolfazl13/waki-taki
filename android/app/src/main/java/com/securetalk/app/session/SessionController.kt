@@ -14,6 +14,7 @@ import com.securetalk.core.database.dao.ChannelDao
 import com.securetalk.core.network.impl.AuthRepository
 import com.securetalk.core.security.group.EnvelopeTransport
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
@@ -40,6 +41,9 @@ class SessionController @Inject constructor(
     private val modeHolder: ModeHolder,
     private val auth: AuthRepository,
     private val channelDao: ChannelDao,
+    @com.securetalk.app.di.LocalTransportQualifier
+    private val localTransport: com.securetalk.core.network.transport.LocalTransport,
+    private val settings: com.securetalk.core.database.data.SettingsRepository,
     private val scope: CoroutineScope,
 ) {
 
@@ -52,6 +56,18 @@ class SessionController @Inject constructor(
         started = true
 
         scope.launch { monitor.start() }
+
+        scope.launch {
+            // The local transport defaults to 127.0.0.1 (the device itself). After a
+            // restart that made every offline channel point at nothing, so the last
+            // confirmed host is re-applied before any channel is opened.
+            runCatching {
+                val saved = settings.settings.first()
+                if (saved.localHostAddress.isNotBlank() && saved.localHostPort > 0) {
+                    localTransport.updateEndpoint(saved.localHostAddress, saved.localHostPort)
+                }
+            }
+        }
 
         scope.launch {
             // The socket is opened at app start, i.e. before any token exists on a

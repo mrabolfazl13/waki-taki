@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -29,6 +27,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +38,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.securetalk.core.common.domain.ChannelManager
+import com.securetalk.core.common.domain.CommunicationTransport
 import com.securetalk.core.common.domain.ConnectionMonitor
 import com.securetalk.core.common.domain.ConnectionTransition
 import com.securetalk.core.common.model.ChannelInfo
@@ -62,6 +64,7 @@ import javax.inject.Inject
 class HomeViewModel @Inject constructor(
     private val channelManager: ChannelManager,
     val connectionMonitor: ConnectionMonitor,
+    private val transport: CommunicationTransport,
 ) : ViewModel() {
 
     val channels: StateFlow<List<ChannelInfo>> = channelManager.channels
@@ -80,6 +83,19 @@ class HomeViewModel @Inject constructor(
 
     fun refresh() {
         viewModelScope.launch { channelManager.refresh() }
+    }
+
+    /**
+     * Pick a channel and make it the talking target: the transport is told which
+     * channel is active (that is what a `join` refers to) before the UI opens it.
+     * Choosing a channel used to be implicit (`channels.first()`), so a user with
+     * several channels had no way to say which room they wanted to talk in.
+     */
+    fun selectChannel(id: String, onReady: () -> Unit) {
+        viewModelScope.launch {
+            transport.setActiveChannel(com.securetalk.core.common.model.ChannelId(id))
+            onReady()
+        }
     }
 
     fun confirmSwitchToLocal() {
@@ -112,6 +128,7 @@ fun HomeScreen(
     val connection by viewModel.connectionState.collectAsState()
     val decision by viewModel.pendingDecision.collectAsState()
     val t = stTokens()
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
 
     val online = connection == ConnectionState.ONLINE_CONNECTED || connection == ConnectionState.LOCAL_AVAILABLE
     val degraded = connection == ConnectionState.DEGRADED || connection == ConnectionState.RECONNECTING
@@ -122,7 +139,9 @@ fun HomeScreen(
         ConnectionState.LOCAL_AVAILABLE -> "حالت محلی"
         ConnectionState.OFFLINE -> "آفلاین"
     }
-    val activeChannel = channels.firstOrNull()
+    // Nothing is active until the user says so: a channel is entered from the list
+    // below, which is what makes "select, connect, talk" an explicit three steps.
+    val activeChannel = channels.firstOrNull { it.id.value == selectedId }
 
     Column(
         Modifier
@@ -181,18 +200,20 @@ fun HomeScreen(
 
         // ---- active channel / PTT hero ---------------------------------------
         if (activeChannel != null) {
+            // PTT only makes sense inside the channel the user entered.
+            val selected = activeChannel
             Column(
                 Modifier
                     .fillMaxWidth()
                     .padding(vertical = 18.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(activeChannel.name, style = MaterialTheme.typography.headlineMedium)
+                Text(selected.name, style = MaterialTheme.typography.headlineMedium)
                 Spacer(Modifier.height(4.dp))
                 StChip(
-                    "${activeChannel.memberCount} عضو · دوره ${activeChannel.epoch}" +
-                        (if (activeChannel.isLocal) " · محلی" else "") +
-                        (if (!activeChannel.enabled) " · خاموش" else ""),
+                    "${selected.memberCount} عضو · دوره ${selected.epoch}" +
+                        (if (selected.isLocal) " · محلی" else "") +
+                        (if (!selected.enabled) " · خاموش" else ""),
                 )
                 Spacer(Modifier.height(14.dp))
                 PttButton(
@@ -201,47 +222,85 @@ fun HomeScreen(
                     queuePosition = null,
                     connecting = false,
                     error = false,
-                    enabled = activeChannel.enabled,
-                    onPttDown = { onOpenChannel(activeChannel.id.value, activeChannel.name) },
+                    enabled = selected.enabled,
+                    onPttDown = { onOpenChannel(selected.id.value, selected.name) },
                     onPttUp = { },
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (activeChannel.enabled) "برای گرفتن کف صحبت، کانال را باز کنید"
+                    if (selected.enabled) "برای گرفتن کف صحبت، کانال را باز کنید"
                     else "سازنده کانال آن را روشن نکرده است؛ فعلاً فقط می‌توانید گوش دهید.",
                     style = MaterialTheme.typography.labelSmall,
                     color = t.greyText,
                 )
             }
-        } else {
+        }
+
+        // ---- channel list: pick one, connect, talk ----------------------------
+        StSectionLabel(if (channels.isEmpty()) "کانال‌ها" else "کانال‌های شما")
+        if (channels.isEmpty()) {
             StateBlock(
                 title = "هنوز کانالی ندارید",
                 detail = "یک کانال بسازید یا با کد دعوت وارد شوید تا صحبت را شروع کنید.",
-                actionLabel = "مشاهده کانال‌ها",
+                actionLabel = "ساخت یا ورود به کانال",
                 onAction = onGoChannels,
             )
-        }
-
-        // ---- quick channels ----------------------------------------------------
-        if (channels.size > 1) {
-            StSectionLabel("دسترسی سریع")
-            LazyRow(
-                Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(channels.drop(1), key = { it.id.value }) { channel ->
-                    StCard(onClick = { onOpenChannel(channel.id.value, channel.name) }) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            StAvatar(channel.name, size = 44.dp)
-                            Spacer(Modifier.height(6.dp))
-                            Text(channel.name, style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "${channel.memberCount} · e${channel.epoch}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = t.greyText,
+        } else {
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                channels.forEach { channel ->
+                    val isSelected = channel.id.value == selectedId
+                    StCard(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        accent = when {
+                            isSelected -> t.emerald
+                            !channel.enabled -> t.txRed
+                            else -> t.greyText
+                        },
+                        onClick = {
+                            // One tap = connect to that channel, then open the talk
+                            // screen. The channel list is the entry point, so the user
+                            // never has to guess which channel they are transmitting to.
+                            viewModel.selectChannel(channel.id.value) {
+                                selectedId = channel.id.value
+                                onOpenChannel(channel.id.value, channel.name)
+                            }
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StAvatar(channel.name, size = 42.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(channel.name, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    "${channel.memberCount} عضو · دوره ${channel.epoch}" +
+                                        (if (channel.isLocal) " · محلی" else "") +
+                                        (if (!channel.enabled) " · خاموش" else ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = t.greyText,
+                                )
+                            }
+                            StChip(
+                                when {
+                                    isSelected -> "متصل"
+                                    !channel.enabled -> "خاموش"
+                                    else -> "انتخاب"
+                                },
+                                accent = when {
+                                    isSelected -> t.emerald
+                                    !channel.enabled -> t.txRed
+                                    else -> t.teal
+                                },
                             )
                         }
                     }
+                }
+                if (selectedId == null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "روی یک کانال بزنید تا به آن متصل شوید و صفحهٔ صحبت باز شود.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = t.greyText,
+                    )
                 }
             }
         }

@@ -134,6 +134,38 @@ class LocalChannelManager(
         return Result.success(Unit)
     }
 
+    /**
+     * Phase-2 sender-key distribution target list.
+     *
+     * Offline there is no prekey directory, so pairwise session establishment for
+     * a member we have never talked to cannot work — and without keys a member
+     * holds the floor but nobody can decrypt it. The host publishes the approved
+     * device list per channel (`GET /channels/{id}/presence`); cache it here.
+     */
+    suspend fun cachePeers(channelId: String, peers: List<DeviceId>) {
+        val others = peers.filter { it.value != ownDeviceId() && it.value.isNotBlank() }
+        peersByChannel[channelId] = others
+        // Persist what we learned so the next start has a usable target list even
+        // before the host answers (and so "members" is not just one row forever).
+        runCatching {
+            memberDao.upsertAll(
+                others.map {
+                    MemberEntity(channelId, it.value, it.value, "عضو محلی", MemberRole.MEMBER.name)
+                },
+            )
+        }
+    }
+
+    override suspend fun peerDevices(id: ChannelId): Result<List<DeviceId>> {
+        peersByChannel[id.value]?.let { return Result.success(it) }
+        val cached = memberDao.getForChannel(id.value)
+            .filter { it.deviceId != ownDeviceId() }
+            .map { DeviceId(it.deviceId) }
+        return Result.success(cached)
+    }
+
+    private val peersByChannel = java.util.concurrent.ConcurrentHashMap<String, List<DeviceId>>()
+
     private fun ChannelEntity.toInfo() =
         ChannelInfo(ChannelId(id), name, memberCount, isLocal, epoch, isOwner, enabled)
 }

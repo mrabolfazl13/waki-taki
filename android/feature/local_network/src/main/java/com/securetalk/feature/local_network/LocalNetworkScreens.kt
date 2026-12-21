@@ -111,6 +111,10 @@ class LocalNetworkViewModel @Inject constructor(
     val inviteCode: StateFlow<String?> = _inviteCode.asStateFlow()
 
     private val _selectedHost = MutableStateFlow<LocalHostInfo?>(null)
+
+    /** Channels this host device entered for voice; the UI shows "در حال صحبت". */
+    private val _hostVoiceChannel = MutableStateFlow<String?>(null)
+    val hostVoiceChannel: StateFlow<String?> = _hostVoiceChannel.asStateFlow()
     val selectedHost: StateFlow<LocalHostInfo?> = _selectedHost.asStateFlow()
 
     /** Members the host currently allows in each local channel, keyed by channel id. */
@@ -144,6 +148,10 @@ class LocalNetworkViewModel @Inject constructor(
                 is WsEvent.Joined -> {
                     _joinStatus.value = LocalJoinStatus.Joined
                     _joined.value = true
+                    // Fetch the approved member list so sender keys have a target list.
+                    _selectedHost.value?.let { host ->
+                        cacheHostPeers(host, event.channelId.value)
+                    }
                 }
                 else -> Unit
             }
@@ -158,6 +166,92 @@ class LocalNetworkViewModel @Inject constructor(
     fun stopHost() {
         _hostRunning.value = false
         _inviteQr.value = null
+    }
+
+    /**
+     * Host operator picks a local channel for THIS device.
+     *
+     * The hosting phone is treated as an ordinary member: it joins its own server
+     * over loopback, so floor requests, media relay and the roster all see it. Without
+     * this the operator could start hosting and see every guest, but pressing PTT sent
+     * audio that the server dropped (no join, no floor, no roster entry).
+     */
+    fun hostJoinChannel(channelId: String, channelName: String, onJoined: () -> Unit) {
+        viewModelScope.launch {
+            _error.value = null
+            val endpoint = localHostServer.loopbackEndpoint()
+            if (endpoint == null && !localHostServer.isRunning) {
+                _error.value = "ابتدا میزبانی را روشن کنید"
+                return@launch
+            }
+            val loopback = endpoint
+                ?: LocalHostInfo(
+                    "میزبان محلی",
+                    "127.0.0.1",
+                    LocalHostServer.NSD_FALLBACK_PORT,
+                )
+            localHostServer.joinAsHost(channelId)
+            _hostVoiceChannel.value = channelId
+            transport.setJoinIdentity(localChannels.displayName(), channelName)
+            connectionMonitor.confirmSwitchToLocal(loopback).onFailure {
+                _error.value = it.message ?: "اتصال به میزبان خودتان ناموفق بود"
+                return@launch
+            }
+            transport.setActiveChannel(ChannelId(channelId))
+            refreshRoster(channelId)
+            publishPeers(channelId)
+            onJoined()
+        }
+    }
+
+    /** Guest side of [publishPeers]: cache who else is approved in the channel. */
+    private fun cacheHostPeers(host: LocalHostInfo, channelId: String) {
+        viewModelScope.launch {
+            val peers = fetchPeers(host.address, host.port, channelId)
+            if (peers.isNotEmpty()) localChannels.cachePeers(channelId, peers)
+        }
+    }
+
+    private suspend fun fetchPeers(address: String, port: Int, channelId: String): List<com.securetalk.core.common.model.DeviceId> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = URL("http://$address:$port/channels/presence?channel_id=$channelId")
+                    .openConnection()
+                    .apply { connectTimeout = 2_000; readTimeout = 2_000 }
+                    .getInputStream().bufferedReader().use { it.readText() }
+                JSONArray(body).let { array ->
+                    (0 until array.length()).mapNotNull { index ->
+                        array.getJSONObject(index).optString("device_id")
+                            .takeIf { it.isNotBlank() }
+                            ?.let { com.securetalk.core.common.model.DeviceId(it) }
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+    /**
+     * Fetch the approved member list for [channelId] from this host's own HTTP
+     * surface and hand it to the channel manager, so sender keys can be distributed
+     * without a prekey directory (offline mode has none).
+     */
+    fun publishPeers(channelId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val port = localHostServer.boundPort.takeIf { it > 0 } ?: return@launch
+            val peers = runCatching {
+                val body = URL("http://127.0.0.1:$port/channels/presence?channel_id=$channelId")
+                    .openConnection()
+                    .apply { connectTimeout = 2_000; readTimeout = 2_000 }
+                    .getInputStream().bufferedReader().use { it.readText() }
+                JSONArray(body).let { array ->
+                    (0 until array.length()).mapNotNull { index ->
+                        array.getJSONObject(index).optString("device_id")
+                            .takeIf { it.isNotBlank() }
+                            ?.let { com.securetalk.core.common.model.DeviceId(it) }
+                    }
+                }
+            }.getOrDefault(emptyList())
+            localChannels.cachePeers(channelId, peers)
+        }
     }
 
     fun probe() {
@@ -196,7 +290,13 @@ class LocalNetworkViewModel @Inject constructor(
         viewModelScope.launch {
             val channelId = pendingJoins.value.firstOrNull { it.requestId == requestId }?.channelId
             localHostServer.approve(requestId)
-                .onSuccess { channelId?.let { refreshRoster(it) } }
+                .onSuccess {
+                    channelId?.let {
+                        refreshRoster(it)
+                        // The newcomer can only decrypt if it is in the key target list.
+                        publishPeers(it)
+                    }
+                }
                 .onFailure { _error.value = it.message ?: "تأیید ناموفق بود" }
         }
     }
@@ -211,7 +311,10 @@ class LocalNetworkViewModel @Inject constructor(
     /** Host cuts an approved member off the channel (media + floor stop immediately). */
     fun revoke(channelId: String, deviceId: String) {
         localHostServer.revoke(channelId, deviceId)
-            .onSuccess { refreshRoster(channelId) }
+            .onSuccess {
+                refreshRoster(channelId)
+                publishPeers(channelId)
+            }
             .onFailure { _error.value = it.message ?: "قطع اتصال ناموفق بود" }
     }
 
@@ -331,6 +434,8 @@ fun HostSetupScreen(
     onStopService: () -> Unit,
     onGoHotspot: () -> Unit = {},
     onGoJoin: () -> Unit = {},
+    /** Opens the channel screen so the host itself can hold the floor and talk. */
+    onEnterChannel: (String, String) -> Unit = { _, _ -> },
     viewModel: LocalNetworkViewModel = hiltViewModel(),
 ) {
     val running by viewModel.hostRunning.collectAsState()
@@ -341,6 +446,7 @@ fun HostSetupScreen(
     val roster by viewModel.roster.collectAsState()
     val revoked by viewModel.revoked.collectAsState()
     val error by viewModel.error.collectAsState()
+    val voiceChannel by viewModel.hostVoiceChannel.collectAsState()
     var selectedChannel by remember { mutableStateOf<String?>(null) }
     var newChannelName by remember { mutableStateOf("") }
     val t = stTokens()
@@ -424,11 +530,36 @@ fun HostSetupScreen(
                             )
                         }
                     }
+                    // The operator is a member like everyone else: enter the channel
+                    // to get the floor and actually speak (this was missing entirely —
+                    // the host could approve guests and then had no way to talk).
+                    val chosen = channels.firstOrNull { it.id.value == selectedChannel }
+                    val alreadyIn = chosen != null && voiceChannel == chosen.id.value
+                    StButton(
+                        if (alreadyIn) "بازگشت به کانال و صحبت" else "ورود به کانال و صحبت",
+                        {
+                            chosen?.let { channel ->
+                                viewModel.hostJoinChannel(channel.id.value, channel.name) {
+                                    onEnterChannel(channel.id.value, channel.name)
+                                }
+                            }
+                        },
+                        Modifier.fillMaxWidth(),
+                        enabled = chosen != null,
+                    )
+                    if (alreadyIn) {
+                        Text(
+                            "این دستگاه داخل کانال است؛ برای گرفتن کف صحبت دکمهٔ بالا را بزنید.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = t.emerald,
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     StButton(
                         "ساخت QR دعوت",
                         { selectedChannel?.let(viewModel::createQrInvite) },
                         Modifier.fillMaxWidth(),
+                        style = StButtonStyle.Ghost,
                         enabled = selectedChannel != null,
                     )
                 }

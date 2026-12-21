@@ -48,6 +48,43 @@ class LocalTransport(
     override val joinChannelName: String get() = channelName
     override fun nextJoinRequestId(): String = UUID.randomUUID().toString()
 
+    /** Channel the host already approved us for (guests only; the host joins itself). */
+    @Volatile
+    private var approvedChannelId: String? = null
+
+    /**
+     * Re-selecting the channel we are already in must NOT file a second join
+     * request: the host would show the same device twice and the operator would
+     * keep approving a member who is already inside. A different channel resets it.
+     */
+    override fun sendJoinIfPossible() {
+        val channel = activeChannel ?: return
+        val approved = approvedChannelId
+        if (approved != null && approved != channel.value) approvedChannelId = null
+        if (approved != null && approved == channel.value) return
+        super.sendJoinIfPossible()
+    }
+
+    /** A reconnect invalidates the approval: the host drops state with the socket. */
+    override fun onOpenHook() {
+        approvedChannelId = null
+    }
+
+    /** Called once the host confirms the join (`joined` / `join.approved`). */
+    fun markJoinApproved(channelId: String) {
+        approvedChannelId = channelId
+    }
+
+    override fun onIncomingEvent(event: com.securetalk.core.common.protocol.WsEvent) {
+        when (event) {
+            is com.securetalk.core.common.protocol.WsEvent.Joined ->
+                approvedChannelId = event.channelId.value
+            is com.securetalk.core.common.protocol.WsEvent.JoinApproved ->
+                approvedChannelId = event.channelId.value
+            else -> Unit
+        }
+    }
+
     override fun buildRequest(): Request {
         // LocalHostServer authenticates by device_id, not by an internet JWT.
         val id = deviceId.ifBlank { "unknown-device" }
