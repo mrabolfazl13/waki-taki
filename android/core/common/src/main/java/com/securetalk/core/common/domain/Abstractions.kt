@@ -1,7 +1,7 @@
 package com.securetalk.core.common.domain
 
-import com.securetalk.core.common.model.AudioFrame
 import com.securetalk.core.common.model.AudioRoute
+import com.securetalk.core.common.model.EncodedFrame
 import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.ChannelInfo
 import com.securetalk.core.common.model.ConnectionState
@@ -56,8 +56,14 @@ interface CommunicationTransport {
 
 /** Capture/playback of audio, independent of codec and transport. */
 interface AudioEngine {
-    /** Hot flow of captured PCM frames; active between startCapture/stopCapture. */
-    val captureFrames: Flow<AudioFrame>
+    /**
+     * Hot flow of captured, ENCODED frames; active between startCapture/stopCapture.
+     *
+     * The payload is already Opus/AAC-LC. Encoding is the engine's job because it
+     * owns the codec instance and because the receiver symmetrically
+     * [submitEncoded]s every payload into [AudioCodec.decode].
+     */
+    val captureFrames: Flow<EncodedFrame>
     val route: StateFlow<AudioRoute>
     val routeOptions: StateFlow<List<AudioRoute>>
 

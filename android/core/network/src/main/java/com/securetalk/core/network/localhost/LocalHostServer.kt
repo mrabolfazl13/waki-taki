@@ -257,6 +257,8 @@ class LocalHostServer(
         val type = obj["type"]?.jsonPrimitive?.content ?: return
         val data = obj["data"]?.jsonObject ?: JsonObject(emptyMap())
         fun str(key: String): String = data[key]?.jsonPrimitive?.content ?: ""
+        // Epochs arrive as JSON numbers; `content` keeps them readable as text too.
+        fun long(key: String): Long? = data[key]?.jsonPrimitive?.content?.toLongOrNull()
 
         when (type) {
             "ping" -> sendTo(senderId, """{"type":"pong","data":{}}""")
@@ -356,9 +358,30 @@ class LocalHostServer(
             }
 
             "keys.envelope" -> {
-                // Opaque pairwise-encrypted sender-key envelope; route by recipient only.
+                // Opaque pairwise-encrypted sender-key envelope: the host routes it
+                // by recipient and never inspects the ciphertext (§2.2).
+                //
+                // The relay STAMPS the sender itself instead of forwarding the frame
+                // verbatim. Receivers decode `sender_device_id` to build the event,
+                // and the sender's own JSON never carried it — every relayed envelope
+                // was dropped as malformed, no group key ever arrived, and media
+                // stayed undecryptable ("connected but no audio" offline).
                 val recipient = str("recipient_device_id")
-                sendTo(recipient, text)
+                if (recipient.isBlank() || recipient == senderId) return
+                val channelId = str("channel_id")
+                // Only an approved member may hand keys to another member.
+                if (channelId.isNotBlank() && !hasJoined(senderId, channelId)) return
+                val stamped = buildJsonObject {
+                    put("type", "keys.envelope")
+                    put("data", buildJsonObject {
+                        put("channel_id", channelId)
+                        put("sender_device_id", senderId)
+                        put("recipient_device_id", recipient)
+                        put("epoch", long("epoch") ?: 0L)
+                        put("envelope", str("envelope"))
+                    })
+                }.toString()
+                sendTo(recipient, stamped)
             }
 
             "presence.update" -> {
@@ -565,15 +588,40 @@ class LocalHostServer(
             return
         }
         if (packet.sender.value != senderId) return
-        val senderChannels = (deviceChannels[senderId].orEmpty() + hostChannels).toSet()
-        // A revoked member's media never reaches the group.
-        if (senderChannels.isEmpty() || senderChannels.all { isRevoked(it, senderId) }) return
-        if (!floor.holders().containsValue(senderId)) return
 
+        // Channels this SENDER legitimately belongs to. `hostChannels` is only added
+        // for the host device: adding it for everyone made every guest look like a
+        // member of the host's channels, which broke the recipient filter below.
+        val isHostDevice = ownDeviceId.isNotBlank() && senderId == ownDeviceId
+        val senderChannels = buildSet {
+            addAll(deviceChannels[senderId].orEmpty())
+            if (isHostDevice) addAll(hostChannels)
+        }
+        if (senderChannels.isEmpty()) return
+        val reachable = senderChannels.filterNot { isRevoked(it, senderId) }
+        // A revoked member's media never reaches the group.
+        if (reachable.isEmpty()) return
+
+        // Floor authorization: the sender must hold the floor on at least one of the
+        // channels it is sending on. The previous check asked whether the sender held
+        // ANY floor anywhere (`containsValue`), so a packet arriving a beat after the
+        // lease was released — or on a second channel — was silently discarded.
+        val heldChannels = floor.holders()
+            .filterValues { it == senderId }
+            .keys
+        if (heldChannels.none { it in reachable }) return
+
+        val deliverable = reachable.toSet()
         sessions.entries
             .filter { it.key != senderId }
-            .filter { (deviceChannels[it.key].orEmpty() intersect senderChannels).isNotEmpty() }
+            .filter { (recipientChannels(it.key) intersect deliverable).isNotEmpty() }
             .forEach { runCatching { it.value.send(Frame.Binary(true, bytes)) } }
+    }
+
+    /** Channels [deviceId] is a member of, counting the host device's own picks. */
+    private fun recipientChannels(deviceId: String): Set<String> {
+        val joined = deviceChannels[deviceId].orEmpty().toSet()
+        return if (ownDeviceId.isNotBlank() && deviceId == ownDeviceId) joined + hostChannels else joined
     }
 
     private suspend fun handleDeviceLeft(deviceId: String) {

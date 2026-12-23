@@ -183,25 +183,34 @@ private val StTypography = Typography(
         fontSize = 14.sp,
         lineHeight = 20.sp,
     ),
+    // NOTE: Persian is a connected script. Any positive letterSpacing breaks the
+    // cursive joins between letters, so label styles must stay at 0. Emphasis is
+    // carried by weight and size instead.
     labelLarge = TextStyle(
         fontFamily = StFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 13.sp,
-        letterSpacing = 1.2.sp,
+        fontSize = 14.sp,
+        letterSpacing = 0.sp,
     ),
     labelMedium = TextStyle(
         fontFamily = StFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 12.sp,
-        letterSpacing = 0.8.sp,
+        letterSpacing = 0.sp,
     ),
     labelSmall = TextStyle(
         fontFamily = StFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        letterSpacing = 1.2.sp,
+        letterSpacing = 0.sp,
     ),
 )
+
+/**
+ * Minimum interactive size required by Material accessibility guidance. Every
+ * tappable control in this library is clamped to at least this height.
+ */
+val StMinTouchTarget = 48.dp
 
 /**
  * SecureTalk theme. Full dark and light schemes; extended tokens are provided

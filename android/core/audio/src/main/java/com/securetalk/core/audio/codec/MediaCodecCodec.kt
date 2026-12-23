@@ -108,10 +108,20 @@ class MediaCodecAudioCodec(
 
     override fun start() {
         release()
+        startEncoder()
+        startDecoder()
+    }
+
+    override fun startEncoder() {
+        if (encoder != null) return
         encoder = MediaCodec.createEncoderByType(encodeFormat.getString(MediaFormat.KEY_MIME) ?: "audio/opus").apply {
             configure(encodeFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             start()
         }
+    }
+
+    override fun startDecoder() {
+        if (decoder != null) return
         decoder = MediaCodec.createDecoderByType(decodeFormat.getString(MediaFormat.KEY_MIME) ?: "audio/opus").apply {
             configure(decodeFormat, null, null, 0)
             start()

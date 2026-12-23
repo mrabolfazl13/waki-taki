@@ -437,3 +437,39 @@
 - `LocalTransport` remembers an approved channel so re-selecting it does not file a
   duplicate join request.
 - Version: versionCode 7 / 0.1.6, backend `APP_VERSION=0.1.6`, web `0.1.6`.
+
+### T-6.A7 - Offline audio actually travels (v0.1.7)
+- Status: DONE - connected sessions carry voice in local mode; three independent
+  defects fixed plus two latent ones found on the way.
+- Defect 1 (primary): capture was never encoded. `MediaCodecAudioCodec.encode()` had
+  no caller, so raw 16-bit PCM was AEAD-wrapped, shipped, and fed to `decode()` on
+  the far end, which returned `ShortArray(0)` -> silence. `AudioEngine.captureFrames`
+  now emits `EncodedFrame` (Opus / AAC-LC) and `AndroidAudioEngine` owns the codec;
+  `DefaultPushToTalkController` no longer hand-builds PCM bytes.
+- Defect 2: `LocalHostServer` relayed `keys.envelope` verbatim while
+  `WsCommand.KeyEnvelopeRelay` never put `sender_device_id` on the wire, so
+  `WsProtocol.decode` returned `null` and every group key was dropped. The relay now
+  stamps the authenticated sender (and refuses non-members).
+- Defect 3: `handleBinary` gated media on `floor.holders().containsValue(sender)`,
+  i.e. a floor on ANY channel. Now the sender must hold the floor on one of the
+  channels it is sending on.
+- Latent 4: `senderChannels` added `hostChannels` for every guest, so the recipient
+  filter matched the wrong set. Host channels now count only for the host device
+  (`recipientChannels`).
+- Latent 5: `playbackLoop` paced with `delay(1)` - far faster than real time, writing
+  silence on every underrun. Now one frame duration (20 ms), and an empty buffer is
+  never written to `AudioTrack`.
+- Codec split: `captureCodec` / `playbackCodec` behind `codecLock`, because
+  `MediaCodecCodec.release()` tears down both halves - rebuilding the encoder used to
+  kill playback. `AudioCodec.startEncoder()` / `startDecoder()` allow independent
+  halves. Empty encoder output rebuilds once and retries; a silent decoder rebuilds
+  after 8 consecutive misses.
+- Capture re-blocking: partial `AudioRecord.read` results are refilled to an exact
+  20 ms window so wire frame length is stable.
+- Tests: new `LocalHostServerRelayTest` runs a real `LocalHostServer` on loopback with
+  OkHttp WS clients - (a) relayed envelope decodes to `KeyEnvelopeReceived` with the
+  stamped sender, (b) media from a non-holder is dropped while the holder's is
+  relayed, (c) media does not reach a device in another channel.
+- Verification: `:core:common:testDebugUnitTest` 15/15, `:core:network:testDebugUnitTest`
+  12/12, `:app:compileDebugKotlin` and `:app:compileReleaseKotlin` both green.
+- Version: versionCode 8 / 0.1.7, backend `APP_VERSION=0.1.7`, web `0.1.7`.

@@ -1,7 +1,7 @@
 package com.securetalk.core.common.domain
 
-import com.securetalk.core.common.model.AudioFrame
 import com.securetalk.core.common.model.AudioRoute
+import com.securetalk.core.common.model.EncodedFrame
 import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.FloorState
@@ -120,7 +120,7 @@ class PushToTalkRecoveryTest {
     }
 
     private class FakeAudioEngine : AudioEngine {
-        override val captureFrames: Flow<AudioFrame> = emptyFlow()
+        override val captureFrames: Flow<EncodedFrame> = emptyFlow()
         override val route: StateFlow<AudioRoute> = MutableStateFlow(AudioRoute.SPEAKER)
         override val routeOptions: StateFlow<List<AudioRoute>> = MutableStateFlow(listOf(AudioRoute.SPEAKER))
 

@@ -87,6 +87,21 @@ class AudioFrame(
 }
 
 /**
+ * One already-encoded (Opus / AAC-LC) audio frame, ready to be encrypted and sent.
+ *
+ * Capture must publish THIS type, not raw [AudioFrame] PCM. Sending 16-bit PCM while
+ * the receiver ran it through [com.securetalk.core.audio.codec.AudioCodec.decode]
+ * produced zero samples on the far end — the "connected but silent" bug.
+ */
+class EncodedFrame(
+    val payload: ByteArray,
+    val sampleRateHz: Int,
+    val plc: Boolean = false,
+) {
+    val isEmpty: Boolean get() = payload.isEmpty()
+}
+
+/**
  * Encrypted media packet as it travels between peers.
  * Wire framing (ARCHITECTURE §6): epoch(4) | sender_device_id(16) | seq(4) | ciphertext+tag.
  * Only [payload] is encrypted; the header is plaintext for relay routing.

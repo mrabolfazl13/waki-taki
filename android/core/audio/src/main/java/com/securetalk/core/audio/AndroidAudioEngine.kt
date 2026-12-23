@@ -14,8 +14,8 @@ import com.securetalk.core.audio.codec.AudioCodec
 import com.securetalk.core.audio.codec.MediaCodecCodec
 import com.securetalk.core.audio.jitter.JitterBuffer
 import com.securetalk.core.common.domain.AudioEngine
-import com.securetalk.core.common.model.AudioFrame
 import com.securetalk.core.common.model.AudioRoute
+import com.securetalk.core.common.model.EncodedFrame
 import com.securetalk.core.common.model.ChannelId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,11 +55,21 @@ class AndroidAudioEngine(
 
     private val frameSamples = MediaCodecCodec.FRAME_SAMPLES
 
-    private val _captureFrames = MutableSharedFlow<AudioFrame>(
+    private val _captureFrames = MutableSharedFlow<EncodedFrame>(
         replay = 0, extraBufferCapacity = 64,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
-    override val captureFrames: SharedFlow<AudioFrame> = _captureFrames.asSharedFlow()
+
+    /**
+     * Capture output is ENCODED (Opus/AAC-LC), never raw PCM.
+     *
+     * The encoder used to be applied nowhere: capture emitted 16-bit PCM while
+     * playback fed every payload straight into [AudioCodec.decode], so the
+     * receiver handed plain PCM to an Opus decoder, got zero samples back and
+     * played silence — "connected but no audio" in both online and offline mode.
+     * Encoding lives here because this class already owns the codec instance.
+     */
+    override val captureFrames: SharedFlow<EncodedFrame> = _captureFrames.asSharedFlow()
 
     private val _route = MutableStateFlow(AudioRoute.EARPIECE)
     override val route: StateFlow<AudioRoute> = _route.asStateFlow()
@@ -68,6 +78,13 @@ class AndroidAudioEngine(
     override val routeOptions: StateFlow<List<AudioRoute>> = _routeOptions.asStateFlow()
 
     private val capturing = AtomicBoolean(false)
+
+    /** Consecutive frames the encoder produced nothing for; drives the rebuild path. */
+    private val encodeFailures = java.util.concurrent.atomic.AtomicInteger(0)
+
+    /** Decode misses in a row; a decoder that stays silent gets rebuilt once. */
+    private val decodeFailures = java.util.concurrent.atomic.AtomicInteger(0)
+
     private var record: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
@@ -79,7 +96,17 @@ class AndroidAudioEngine(
     private val jitterBuffers = ConcurrentHashMap<String, JitterBuffer<ByteArray>>()
     private val plcCounters = ConcurrentHashMap<String, Long>()
 
-    private var codec: AudioCodec? = null
+    /**
+     * Encoder and decoder are SEPARATE instances on purpose.
+     *
+     * [MediaCodecAudioCodec.release] tears down both halves of the object, so a
+     * shared instance meant "rebuild the encoder after a glitch" also killed
+     * playback, and vice versa. Splitting them makes each side independently
+     * recoverable.
+     */
+    private var captureCodec: AudioCodec? = null
+    private var playbackCodec: AudioCodec? = null
+    private val codecLock = Any()
     private var unregisterRouter: (() -> Unit)? = null
 
     override suspend fun startCapture(): Result<Unit> = kotlinx.coroutines.withContext(Dispatchers.IO) {
@@ -113,8 +140,7 @@ class AndroidAudioEngine(
                 if (NoiseSuppressor.isAvailable()) noiseSuppressor = NoiseSuppressor.create(session)?.apply { enabled = true }
             }
 
-            if (codec == null) codec = MediaCodecCodec.create()
-            codec?.start()
+            ensureCaptureCodec()
 
             capturing.set(true)
             captureJob = engineScope.launch { captureLoop(rec) }
@@ -124,19 +150,89 @@ class AndroidAudioEngine(
         }
     }
 
+    /**
+     * Reads the microphone, re-blocks whatever AudioRecord returns into exact
+     * [frameSamples] windows and publishes the ENCODED packet.
+     *
+     * `AudioRecord.read` is allowed to return a partial window (driver dependent);
+     * feeding such a short buffer straight to MediaCodec changes the frame duration
+     * and desynchronises the decoder, so partial reads are accumulated here until a
+     * complete 20 ms window is available.
+     */
     private suspend fun captureLoop(rec: AudioRecord) {
-        val buffer = ShortArray(frameSamples)
+        val readBuffer = ShortArray(frameSamples)
+        val pending = ShortArray(frameSamples)
+        var pendingCount = 0
+
         rec.startRecording()
-        while (engineScope.isActive && capturing.get()) {
-            val read = rec.read(buffer, 0, frameSamples)
-            if (read <= 0) {
-                kotlinx.coroutines.delay(5)
-                continue
+        try {
+            while (engineScope.isActive && capturing.get()) {
+                val read = rec.read(readBuffer, 0, readBuffer.size)
+                if (read <= 0) {
+                    kotlinx.coroutines.delay(5)
+                    continue
+                }
+                var offset = 0
+                while (offset < read) {
+                    // Fill the pending window; emit once it is exactly one frame long.
+                    val take = minOf(read - offset, frameSamples - pendingCount)
+                    System.arraycopy(readBuffer, offset, pending, pendingCount, take)
+                    pendingCount += take
+                    offset += take
+                    if (pendingCount == frameSamples) {
+                        pendingCount = 0
+                        val encoded = encodeOrRecover(pending) ?: continue
+                        _captureFrames.tryEmit(EncodedFrame(encoded, MediaCodecCodec.SAMPLE_RATE))
+                    }
+                }
             }
-            val frame = AudioFrame(buffer.copyOf(read), MediaCodecCodec.SAMPLE_RATE)
-            _captureFrames.tryEmit(frame)
+        } finally {
+            runCatching { rec.stop() }
         }
-        rec.stop()
+    }
+
+    /**
+     * Encodes one PCM window, rebuilding the encoder once if it keeps returning
+     * nothing.
+     *
+     * A single empty result is normal (encoder warm-up / pipeline latency in the
+     * first 20 ms), so recovery only kicks in after repeated misses; rebuilding on
+     * the very first frame would make every press start with a codec restart.
+     */
+    private fun encodeOrRecover(samples: ShortArray): ByteArray? {
+        val codec = ensureCaptureCodec() ?: return null
+        val first = runCatching { codec.encode(samples) }.getOrNull()
+        if (first != null && first.isNotEmpty()) {
+            encodeFailures.set(0)
+            return first
+        }
+        if (encodeFailures.incrementAndGet() < ENCODE_FAILURES_BEFORE_REBUILD) return null
+
+        encodeFailures.set(0)
+        val rebuilt = rebuildCaptureCodec() ?: return null
+        val retry = runCatching { rebuilt.encode(samples) }.getOrNull()
+        return retry?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun ensureCaptureCodec(): AudioCodec? = synchronized(codecLock) {
+        captureCodec ?: runCatching {
+            MediaCodecCodec.create().also { it.startEncoder() }
+        }.getOrNull()?.also { captureCodec = it }
+    }
+
+    private fun ensurePlaybackCodec(): AudioCodec? = synchronized(codecLock) {
+        playbackCodec ?: runCatching {
+            MediaCodecCodec.create().also { it.startDecoder() }
+        }.getOrNull()?.also { playbackCodec = it }
+    }
+
+    /** Drops the current encoder and builds a fresh one; null when the device cannot. */
+    private fun rebuildCaptureCodec(): AudioCodec? = synchronized(codecLock) {
+        runCatching { captureCodec?.release() }
+        captureCodec = null
+        runCatching { MediaCodecCodec.create().also { it.startEncoder() } }
+            .getOrNull()
+            ?.also { captureCodec = it }
     }
 
     override suspend fun stopCapture() {
@@ -149,7 +245,10 @@ class AndroidAudioEngine(
         noiseSuppressor = null
         record?.release()
         record = null
-        codec?.flush()
+        encodeFailures.set(0)
+        // Flush (not release) so the next press reuses a warm encoder; the decoder
+        // belongs to playback and must not be touched here.
+        runCatching { captureCodec?.flush() }
     }
 
     override suspend fun startPlayback(channelId: ChannelId) {
@@ -184,8 +283,8 @@ class AndroidAudioEngine(
             newTrack.play()
             track = newTrack
 
-            if (codec == null) codec = MediaCodecCodec.create()
-            codec?.start()
+            ensurePlaybackCodec()
+            decodeFailures.set(0)
 
             playbackJob = engineScope.launch { playbackLoop(channelId) }
         }
@@ -196,17 +295,55 @@ class AndroidAudioEngine(
         val silence = ShortArray(frameSamples)
         while (engineScope.isActive && activePlaybackChannel == channelId && t.state == AudioTrack.STATE_INITIALIZED) {
             val encoded = jitterBuffers[channelId.value]?.pop()
-            val pcm: ShortArray = if (encoded == null) {
-                // Underflow: packet-loss concealment with a silence frame (plc flag counted).
+            // Track how many consecutive packets produced no audio, so a decoder
+            // stuck in a broken state is rebuilt instead of staying silent for the
+            // rest of the call.
+            val decoded = if (encoded == null) {
+                // Underflow: packet-loss concealment with a silence frame (plc counted).
                 plcCounters.merge(channelId.value, 1L, Long::plus)
-                silence
+                null
             } else {
-                val decoded = codec?.decode(encoded) ?: silence
-                if (decoded.isEmpty()) silence else decoded
+                decodeOrRecover(encoded)
             }
+
+            // Never write an empty buffer: AudioTrack rejects it and the loop spins.
+            val pcm = if (decoded == null || decoded.isEmpty()) silence else decoded
             t.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
-            kotlinx.coroutines.delay(1)
+
+            // Sound that is not playing at real time either underruns or builds latency.
+            // Wait for one frame duration so playback consumes exactly one frame.
+            kotlinx.coroutines.delay(FRAME_MS.toLong())
         }
+    }
+
+    /**
+     * Decodes one packet, rebuilding the decoder once after repeated failures.
+     *
+     * A single empty decode is normal while the decoder primes its pipeline, so the
+     * rebuild only triggers after [DECODE_FAILURES_BEFORE_REBUILD] misses in a row.
+     * A rebuilt decoder is stateless, which is acceptable for PTT: the next packet
+     * is a fresh independent frame.
+     */
+    private fun decodeOrRecover(encoded: ByteArray): ShortArray? {
+        val codec = ensurePlaybackCodec() ?: return null
+        val first = runCatching { codec.decode(encoded) }.getOrNull()
+        if (first != null && first.isNotEmpty()) {
+            decodeFailures.set(0)
+            return first
+        }
+        if (decodeFailures.incrementAndGet() < DECODE_FAILURES_BEFORE_REBUILD) return null
+
+        decodeFailures.set(0)
+        val rebuilt = rebuildPlaybackCodec() ?: return null
+        return runCatching { rebuilt.decode(encoded) }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun rebuildPlaybackCodec(): AudioCodec? = synchronized(codecLock) {
+        runCatching { playbackCodec?.release() }
+        playbackCodec = null
+        runCatching { MediaCodecCodec.create().also { it.startDecoder() } }
+            .getOrNull()
+            ?.also { playbackCodec = it }
     }
 
     override suspend fun stopPlayback() {
@@ -251,15 +388,32 @@ class AndroidAudioEngine(
         noiseSuppressor?.release()
         record?.release()
         track?.release()
-        codec?.release()
+        synchronized(codecLock) {
+            runCatching { captureCodec?.release() }
+            runCatching { playbackCodec?.release() }
+            captureCodec = null
+            playbackCodec = null
+        }
+        encodeFailures.set(0)
+        decodeFailures.set(0)
         record = null
         track = null
-        codec = null
         echoCanceler = null
         noiseSuppressor = null
         unregisterRouter?.invoke()
         unregisterRouter = null
         jitterBuffers.clear()
         engineScope.cancel()
+    }
+
+    private companion object {
+        /** Rebuild the encoder only after this many consecutive empty results. */
+        const val ENCODE_FAILURES_BEFORE_REBUILD = 5
+
+        /** Same idea for playback, slightly more tolerant (decoder priming is slower). */
+        const val DECODE_FAILURES_BEFORE_REBUILD = 8
+
+        /** One frame duration at 20 ms/frame — playback pacing. */
+        const val FRAME_MS = 20
     }
 }

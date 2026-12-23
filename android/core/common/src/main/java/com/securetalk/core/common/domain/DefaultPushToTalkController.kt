@@ -1,6 +1,5 @@
 package com.securetalk.core.common.domain
 
-import com.securetalk.core.common.model.AudioFrame
 import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.FloorState
@@ -174,21 +173,13 @@ class DefaultPushToTalkController(
 
         captureJob = controllerScope.launch {
             audioEngine.captureFrames.collect { frame ->
-                val encrypted = groupKeyManager.encryptMedia(channelId, frameToBytes(frame))
+                // The engine hands over Opus/AAC packets, so they go straight into
+                // the AEAD. Wrapping raw PCM here is what made receivers silent.
+                if (frame.isEmpty) return@collect
+                val encrypted = groupKeyManager.encryptMedia(channelId, frame.payload)
                 encrypted.onSuccess { transport.sendMedia(it) }
             }
         }
-    }
-
-    /** AudioEngine implementation detail — frames are 16-bit LE PCM; keep framing here. */
-    private fun frameToBytes(frame: AudioFrame): ByteArray {
-        val out = ByteArray(frame.samples.size * 2)
-        for (i in frame.samples.indices) {
-            val v = frame.samples[i].toInt()
-            out[2 * i] = (v and 0xFF).toByte()
-            out[2 * i + 1] = (v shr 8).toByte()
-        }
-        return out
     }
 
     private suspend fun captureResult(): Result<Unit> = audioEngine.startCapture()

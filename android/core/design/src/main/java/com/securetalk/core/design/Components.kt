@@ -18,17 +18,28 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -38,7 +49,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -49,6 +63,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -116,13 +142,46 @@ fun StButton(
                 enabled = enabled,
                 onClick = onClick,
             )
-            .padding(horizontal = if (compact) 14.dp else 20.dp, vertical = if (compact) 9.dp else 13.dp),
+            .defaultMinSize(minHeight = StMinTouchTarget)
+            .padding(horizontal = if (compact) 16.dp else 20.dp, vertical = if (compact) 10.dp else 13.dp)
+            .semantics { role = Role.Button },
         contentAlignment = Alignment.Center,
     ) {
+        // No .uppercase(): the UI is Persian, where letter case is meaningless and
+        // a text transform only mangles mixed Persian/Latin labels.
         Text(
-            label.uppercase(),
+            label,
             style = MaterialTheme.typography.labelLarge,
             color = fg,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/**
+ * Square icon button used in headers and list rows. Always exposes a
+ * `contentDescription` so screen readers can announce it.
+ */
+@Composable
+fun StIconButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color? = null,
+    enabled: Boolean = true,
+) {
+    val t = stTokens()
+    IconButton(
+        onClick = onClick,
+        modifier = modifier.size(StMinTouchTarget),
+        enabled = enabled,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint ?: if (enabled) MaterialTheme.colorScheme.primary else t.greyText,
+            modifier = Modifier.size(22.dp),
         )
     }
 }
@@ -171,7 +230,14 @@ fun StCard(
 // Text fields
 // ---------------------------------------------------------------------------
 
-/** Styled text input with token-driven colors and focus accent. */
+/**
+ * Styled text input with token-driven colors and focus accent.
+ *
+ * Supports masked input ([isPassword]) with a built-in show/hide toggle, the
+ * correct keyboard type for the field's purpose, a visible error message, and
+ * an IME action so the keyboard's enter key does the expected thing instead of
+ * silently doing nothing.
+ */
 @Composable
 fun StTextField(
     value: String,
@@ -180,7 +246,20 @@ fun StTextField(
     modifier: Modifier = Modifier,
     placeholder: String? = null,
     singleLine: Boolean = true,
+    isPassword: Boolean = false,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
+    onImeAction: (() -> Unit)? = null,
+    error: String? = null,
+    enabled: Boolean = true,
+    supportingText: String? = null,
 ) {
+    val t = stTokens()
+    // Revealed state survives rotation so the user does not lose their place.
+    var revealed by rememberSaveable { mutableStateOf(false) }
+    val transformation: VisualTransformation =
+        if (isPassword && !revealed) PasswordVisualTransformation() else VisualTransformation.None
+
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -188,12 +267,39 @@ fun StTextField(
         placeholder = placeholder?.let { { Text(it, style = MaterialTheme.typography.bodyMedium) } },
         modifier = modifier.fillMaxWidth(),
         singleLine = singleLine,
+        enabled = enabled,
+        isError = error != null,
         shape = MaterialTheme.shapes.small,
+        visualTransformation = transformation,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+            onDone = { onImeAction?.invoke() },
+            onGo = { onImeAction?.invoke() },
+            onNext = { onImeAction?.invoke() },
+            onSend = { onImeAction?.invoke() },
+        ),
+        trailingIcon = if (isPassword) {
+            {
+                StIconButton(
+                    icon = if (revealed) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                    contentDescription = if (revealed) "پنهان کردن رمز" else "نمایش رمز",
+                    onClick = { revealed = !revealed },
+                    tint = t.greyText,
+                )
+            }
+        } else null,
+        supportingText = when {
+            error != null -> { { Text(error, style = MaterialTheme.typography.labelMedium, color = t.txRed) } }
+            supportingText != null -> { { Text(supportingText, style = MaterialTheme.typography.labelMedium, color = t.greyText) } }
+            else -> null
+        },
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = MaterialTheme.colorScheme.primary,
-            unfocusedBorderColor = stTokens().border,
+            unfocusedBorderColor = t.border,
             focusedLabelColor = MaterialTheme.colorScheme.primary,
             cursorColor = MaterialTheme.colorScheme.primary,
+            errorBorderColor = t.txRed,
+            errorLabelColor = t.txRed,
         ),
     )
 }
@@ -227,7 +333,7 @@ fun ConnectionBadge(
     ) {
         StPulsingDot(color = ledColor, animate = degraded)
         Text(
-            state.uppercase(),
+            state,
             style = MaterialTheme.typography.labelSmall,
             color = if (connected) t.emerald else t.greyText,
         )
@@ -269,7 +375,7 @@ fun StAvatar(name: String, modifier: Modifier = Modifier, size: Dp = 40.dp, spea
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            name.trim().take(2).uppercase().ifBlank { "?" },
+            name.trim().take(2).ifBlank { "?" },
             style = MaterialTheme.typography.labelMedium,
             color = color,
         )

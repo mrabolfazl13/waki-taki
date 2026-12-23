@@ -12,7 +12,22 @@ package com.securetalk.core.audio.codec
  */
 interface AudioCodec {
     val name: String
+
+    /** Starts both halves at once (convenience for callers that need both). */
     fun start()
+
+    /**
+     * Starts ONLY the encoder.
+     *
+     * Capture and playback own separate codec instances: creating an unused decoder
+     * on every press costs a MediaCodec allocation, and a rebuild on one side must
+     * never disturb the other.
+     */
+    fun startEncoder() = start()
+
+    /** Starts ONLY the decoder. See [startEncoder]. */
+    fun startDecoder() = start()
+
     fun encode(pcmFrame: ShortArray): ByteArray
     fun decode(encoded: ByteArray): ShortArray
     fun flush()

@@ -1,0 +1,242 @@
+package com.securetalk.core.network
+
+import com.securetalk.core.common.model.ChannelId
+import com.securetalk.core.common.model.DeviceId
+import com.securetalk.core.common.model.MediaPacket
+import com.securetalk.core.common.model.MediaPacketCodec
+import com.securetalk.core.common.protocol.WsCommand
+import com.securetalk.core.common.protocol.WsEvent
+import com.securetalk.core.common.protocol.WsProtocol
+import com.securetalk.core.network.localhost.LocalHostServer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+
+/**
+ * End-to-end tests for the two offline relay defects that made a connected
+ * session silent, run against a REAL [LocalHostServer] on loopback.
+ *
+ * 1. `keys.envelope` used to be forwarded verbatim. The sender's own frame has no
+ *    `sender_device_id`, so [WsProtocol.decode] turned it into `null` and every
+ *    group key was dropped — receivers could never decrypt media.
+ * 2. `handleBinary` authorized media with `floor.holders().containsValue(sender)`,
+ *    i.e. the sender holding a floor on ANY channel. A member without the floor
+ *    could still transmit, and a legitimate packet on a second channel was lost.
+ */
+class LocalHostServerRelayTest {
+
+    private companion object {
+        // MediaPacketCodec requires real UUID strings (32 hex chars) for the header.
+        const val HOST_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        const val GUEST_A = "11111111-1111-4111-8111-111111111111"
+        const val GUEST_B = "22222222-2222-4222-8222-222222222222"
+        const val GUEST_C = "33333333-3333-4333-8333-333333333333"
+        const val CHANNEL = "channel-offline-1"
+        const val NO_FRAME_WINDOW_MS = 700L
+    }
+
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private lateinit var server: LocalHostServer
+    private val clients = mutableListOf<WsClient>()
+    private var port = 0
+
+    @Before
+    fun setUp() {
+        server = LocalHostServer(scope, ownDeviceId = HOST_ID, ownDisplayName = "میزبان")
+        server.setChannels(listOf(LocalHostServer.ChannelListing(CHANNEL, "کانال آزمایشی")))
+        port = freePort()
+        val started = server.start(port)
+        assertTrue("server failed to start: ${started.exceptionOrNull()}", started.isSuccess)
+    }
+
+    @After
+    fun tearDown() {
+        clients.forEach { runCatching { it.close() } }
+        runCatching { server.stop() }
+        scope.cancel()
+    }
+
+    @Test
+    fun `relayed key envelope carries the host stamped sender`() {
+        val sender = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
+        val recipient = connect(GUEST_B).also { it.joinAndWait(CHANNEL) }
+
+        val envelopeBytes = byteArrayOf(9, 8, 7, 6, 5)
+        sender.send(
+            WsProtocol.encode(
+                WsCommand.KeyEnvelopeRelay(
+                    channelId = ChannelId(CHANNEL),
+                    recipient = DeviceId(GUEST_B),
+                    epoch = 7L,
+                    envelopeBase64 = java.util.Base64.getEncoder().encodeToString(envelopeBytes),
+                ),
+            ),
+        )
+
+        val relayed = recipient.awaitText(timeoutMs = 4_000) { it.contains("\"keys.envelope\"") }
+        assertNotNull("no keys.envelope reached the recipient", relayed)
+
+        val event = WsProtocol.decode(relayed!!)
+        assertTrue("decoded to $event instead of KeyEnvelopeReceived", event is WsEvent.KeyEnvelopeReceived)
+        event as WsEvent.KeyEnvelopeReceived
+        // The stamp is the whole point: the origin frame never carried it.
+        assertEquals(GUEST_A, event.senderDeviceId.value)
+        assertEquals(CHANNEL, event.channelId.value)
+        assertEquals(7L, event.epoch)
+        assertTrue(envelopeBytes.contentEquals(event.envelope))
+    }
+
+    @Test
+    fun `media is relayed only from the floor holder`() {
+        val speaker = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
+        val listener = connect(GUEST_B).also { it.joinAndWait(CHANNEL) }
+        val gateCrasher = connect(GUEST_C).also { it.joinAndWait(CHANNEL) }
+
+        // A takes the floor, so its audio must reach B.
+        speaker.send(WsProtocol.encode(WsCommand.FloorRequest(ChannelId(CHANNEL))))
+        assertNotNull("speaker never got the floor", speaker.awaitText(4_000) { it.contains("\"floor.granted\"") })
+
+        speaker.sendMedia(payload = byteArrayOf(1, 2, 3, 4), sequence = 1)
+        val delivered = listener.awaitBinary(4_000)
+        assertNotNull("floor holder's audio was not relayed", delivered)
+        assertEquals(GUEST_A, MediaPacketCodec.decode(delivered!!).sender.value)
+
+        // Drain anything still in flight before the negative case.
+        listener.awaitBinary(300)
+
+        // C never requested the floor: its packet must be dropped.
+        gateCrasher.sendMedia(payload = byteArrayOf(5, 6, 7, 8), sequence = 2)
+        assertEquals(
+            "media from a non-holder was relayed",
+            null,
+            listener.awaitBinary(NO_FRAME_WINDOW_MS),
+        )
+    }
+
+    @Test
+    fun `floor holder audio does not leak to another channel`() {
+        val speaker = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
+        val outsider = connect(GUEST_B).also { it.joinAndWait("channel-offline-2") }
+
+        speaker.send(WsProtocol.encode(WsCommand.FloorRequest(ChannelId(CHANNEL))))
+        assertNotNull(speaker.awaitText(4_000) { it.contains("\"floor.granted\"") })
+
+        speaker.sendMedia(payload = byteArrayOf(11, 12), sequence = 3)
+
+        assertEquals(
+            "media crossed into a channel the recipient never joined",
+            null,
+            outsider.awaitBinary(NO_FRAME_WINDOW_MS),
+        )
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private fun freePort(): Int = ServerSocket(0).use { it.localPort }
+
+    private fun connect(deviceId: String): WsClient {
+        val client = WsClient(deviceId)
+        clients += client
+        return client
+    }
+
+    /** Thin OkHttp WS wrapper: OkHttp is already an `api` dependency of this module. */
+    private inner class WsClient(private val deviceId: String) {
+        private val http = OkHttpClient.Builder()
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .build()
+        private val texts = LinkedBlockingQueue<String>()
+        private val binaries = LinkedBlockingQueue<ByteArray>()
+        private lateinit var socket: WebSocket
+
+        init {
+            val opened = CountDownLatch(1)
+            val request = Request.Builder()
+                .url("ws://127.0.0.1:$port/api/v1/ws?device_id=$deviceId")
+                .build()
+            socket = http.newWebSocket(
+                request,
+                object : WebSocketListener() {
+                    override fun onOpen(webSocket: WebSocket, response: Response) {
+                        opened.countDown()
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        texts.offer(text)
+                    }
+
+                    override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                        binaries.offer(bytes.toByteArray())
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        opened.countDown()
+                    }
+                },
+            )
+            assertTrue("WS for $deviceId never opened", opened.await(5, TimeUnit.SECONDS))
+        }
+
+        fun joinAndWait(channelId: String) {
+            send(
+                WsProtocol.encode(
+                    WsCommand.Join(channelId = ChannelId(channelId), deviceId = DeviceId(deviceId), displayName = deviceId),
+                ),
+            )
+            // Legacy join (no request_id) is approved immediately; `joined` proves
+            // deviceChannels was populated, which every later check depends on.
+            assertNotNull("$deviceId was never accepted", awaitText(4_000) { it.contains("\"joined\"") })
+        }
+
+        fun send(text: String) {
+            assertTrue("could not send text", socket.send(text))
+        }
+
+        fun sendMedia(payload: ByteArray, sequence: Long) {
+            val packet = MediaPacket(
+                epoch = 1,
+                sender = DeviceId(deviceId),
+                sequence = sequence,
+                payload = payload,
+            )
+            assertTrue("could not send media", socket.send(MediaPacketCodec.encode(packet).toByteString()))
+        }
+
+        /** First text frame matching [predicate] within [timeoutMs], else null. */
+        fun awaitText(timeoutMs: Long, predicate: (String) -> Boolean): String? {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (true) {
+                val remaining = deadline - System.currentTimeMillis()
+                if (remaining <= 0) return null
+                val next = texts.poll(remaining, TimeUnit.MILLISECONDS) ?: return null
+                if (predicate(next)) return next
+            }
+        }
+
+        fun awaitBinary(timeoutMs: Long): ByteArray? =
+            binaries.poll(timeoutMs, TimeUnit.MILLISECONDS)
+
+        fun close() {
+            runCatching { socket.close(1000, "done") }
+            runCatching { http.dispatcher.executorService.shutdown() }
+        }
+    }
+}
