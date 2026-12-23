@@ -63,8 +63,18 @@ class EnvelopeTransportImpl(
             }
             Result.success(Unit)
         } else {
-            envelopes.forEach { transport.sendKeyEnvelope(it).getOrThrow() }
-            Result.success(Unit)
+            // Best-effort per recipient: one stale socket must not fail the press
+            // for everybody (a getOrThrow here turned a single bad peer into
+            // "Sender key unavailable" and a denied floor for the whole channel).
+            var delivered = 0
+            envelopes.forEach { envelope ->
+                if (transport.sendKeyEnvelope(envelope).isSuccess) delivered++
+            }
+            if (envelopes.isNotEmpty() && delivered == 0) {
+                Result.failure(IllegalStateException("None of ${envelopes.size} key envelopes could be delivered"))
+            } else {
+                Result.success(Unit)
+            }
         }
     } catch (e: Exception) {
         Result.failure(e)

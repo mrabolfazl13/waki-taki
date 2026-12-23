@@ -501,3 +501,29 @@ leaveChannel no longer deletes the channel row (both managers), channel settings
 back button, idle animations gated, uppercase() removed from Persian labels.
 
 **Tests**: `LocalHostServerRelayTest` gained the bundle relay round-trip case.
+
+### T-6.A9 - Pairwise X3DH was fundamentally broken; live roster targets key distribution (v0.1.9)
+
+**Root cause of "audio never transfers" (final):** `X3dhLite.initiate` put the
+RESPONDER's public key (from the bundle) into the X3DH header instead of the
+INITIATOR's. `respond` therefore recomputed a different shared secret and the
+first pairwise envelope of every conversation failed AEAD verification
+(`Tag mismatch`) — sender keys were never deliverable in EITHER direction,
+online or offline. Found by the new real-primitives round-trip test.
+
+**Fixes**
+- `X3dhLite.initiate(engine, priv, pub, bundle)`: header now carries the
+  initiator's own public point; `SecureSessionManagerImpl` passes it.
+- Responder sessions also get a SEND chain (`initializeSend` from the same SK):
+  without it the reverse direction threw "no send chain" and never handed out
+  keys (host receives guest envelope first, then host presses PTT).
+- `SessionController.cacheRosterPeers`: the host's authoritative
+  `presence.roster` / `joined.present` device lists are cached into
+  `LocalChannelManager` on every roster change, so sender-key distribution
+  targets exactly who is in the channel NOW (Room only ever had "self" unless
+  the user walked through the QR screens).
+- `EnvelopeTransportImpl.distribute` (local): best-effort per recipient; one
+  stale socket no longer fails the press with "Sender key unavailable".
+
+**Test**: `PairwiseSessionRoundTripTest` — real BouncyCastle X3DH both ways,
+multi-message stability. versionCode 10.

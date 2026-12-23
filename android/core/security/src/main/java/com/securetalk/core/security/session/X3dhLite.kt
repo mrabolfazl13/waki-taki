@@ -33,10 +33,18 @@ object X3dhLite {
     /**
      * Initiator side. Returns the shared secret [sk] and the envelope to send.
      * The initiator MUST NOT reuse the ephemeral key pair for other sessions.
+     *
+     * [initiatorIdentityPublic] travels in the header: the responder needs the
+     * INITIATOR's X25519 public point to recompute DH1 = DH(SPK_b, IK_a). This
+     * used to carry the responder's own public key (from the bundle), which made
+     * every recomputed shared secret wrong — the first pairwise envelope failed
+     * AEAD verification on both sides, so sender keys were never deliverable and
+     * offline (and online) voice stayed silent even with a healthy connection.
      */
     fun initiate(
         engine: CryptoEngine,
         initiatorIdentityPrivate: ByteArray,
+        initiatorIdentityPublic: ByteArray,
         bundle: com.securetalk.core.common.model.PreKeyBundleData,
     ): Pair<ByteArray, Envelope> {
         val (ephPriv, ephPub) = engine.generateX25519KeyPair()
@@ -46,8 +54,9 @@ object X3dhLite {
         val dh3 = engine.x25519SharedSecret(ephPriv, bundle.identitySigningPub)
 
         // identitySigningPub carries the X25519 identity public point; the Ed25519
-        // verify key travels with the bundle registration for prekey signature checks.
-        val ikPublicForX3dh = bundle.identitySigningPub
+        // signing key travels with the bundle registration for prekey signature checks.
+        // The HEADER must carry the INITIATOR's public point (see KDoc above).
+        val ikPublicForX3dh = initiatorIdentityPublic
 
         val dhList = buildList {
             add(dh1); add(dh2); add(dh3)

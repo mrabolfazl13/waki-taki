@@ -55,7 +55,12 @@ class SecureSessionManagerImpl(
         }
 
         val bundleData = identityManager.ensureIdentity()
-        val (sk, envelope) = X3dhLite.initiate(engine, bundleData.identity.x25519Private, bundle)
+        val (sk, envelope) = X3dhLite.initiate(
+            engine,
+            bundleData.identity.x25519Private,
+            bundleData.identity.x25519Public,
+            bundle,
+        )
         val ratchet = DoubleRatchetLite(engine)
         ratchet.initializeSend(peer.value, sk)
         ratchet.initializeRecv(peer.value, sk) // same SK on both chains; counters separate directions
@@ -113,6 +118,13 @@ class SecureSessionManagerImpl(
                     header,
                 )
                 session.ratchet.initializeRecv(peer.value, sk)
+                // The responder must be able to SEND too: this device will later
+                // hand out its own sender key over this very session (e.g. the host
+                // receives the guest's envelope first, then the host presses PTT).
+                // Without a send chain, encryptForPeer threw "no send chain", the
+                // reverse direction never delivered a single key and one side of
+                // the conversation stayed permanently silent.
+                session.ratchet.initializeSend(peer.value, sk)
             }
             val seq = ByteBuffer.wrap(ciphertext, offset, 8).long
             val mk = session.ratchet.messageKeyFor(peer.value, seq)

@@ -45,6 +45,7 @@ class SessionController @Inject constructor(
     @com.securetalk.app.di.LocalTransportQualifier
     private val localTransport: com.securetalk.core.network.transport.LocalTransport,
     private val settings: com.securetalk.core.database.data.SettingsRepository,
+    private val localChannels: com.securetalk.core.network.impl.LocalChannelManager,
     private val scope: CoroutineScope,
 ) {
 
@@ -132,6 +133,7 @@ class SessionController @Inject constructor(
                     is WsEvent.ChannelEnabled -> onChannelEnabled(event)
                     is WsEvent.MemberRevoked -> onMemberRevoked(event)
                     is WsEvent.MemberRestored -> onMemberRestored(event)
+                    is WsEvent.RosterUpdated -> cacheRosterPeers(event.channelId.value, event.present)
                     else -> Unit
                 }
             }
@@ -167,6 +169,7 @@ class SessionController @Inject constructor(
     private fun onJoined(event: WsEvent.Joined) {
         setActiveChannelForPlayback(event.channelId.value)
         publishLocalBundle()
+        cacheRosterPeers(event.channelId.value, event.present)
         scope.launch { channelDao.updateEnabled(event.channelId.value, event.enabled) }
         scope.launch {
             (envelopeTransport as? com.securetalk.core.network.impl.EnvelopeTransportImpl)
@@ -174,6 +177,32 @@ class SessionController @Inject constructor(
                 ?.onSuccess { envelopes ->
                     envelopes.forEach { groupKeyManager.handleEnvelopeReceived(it) }
                 }
+        }
+    }
+
+    /**
+     * Feeds the host's authoritative roster into the local channel cache, so the
+     * sender-key distributor always targets exactly who is in the channel NOW.
+     *
+     * Offline the Room member table used to hold only this device's own row (and
+     * at best a snapshot from the moment this device joined): the host learned
+     * about later-joining guests never, and guests entering via the channel list
+     * learned about nobody. Distribution then encrypted envelopes for an empty
+     * list — no key ever arrived on the far side and every media packet failed
+     * decryption. The host broadcasts `presence.roster` after every
+     * join/approve/leave/revoke, so this keeps the target list live in all flows
+     * (QR screen, channel list, host loopback) without depending on Room state.
+     */
+    private fun cacheRosterPeers(channelId: String, present: List<com.securetalk.core.common.protocol.PresentDevice>) {
+        // Local-host rosters only: online member management must not be polluted
+        // with synthetic "عضو محلی" rows.
+        if (!modeHolder.useLocal) return
+        val ids = present.map { it.deviceId.value }.filter { it.isNotBlank() }
+        if (ids.isEmpty()) return
+        scope.launch {
+            runCatching {
+                localChannels.cachePeers(channelId, ids.map { com.securetalk.core.common.model.DeviceId(it) })
+            }
         }
     }
 
