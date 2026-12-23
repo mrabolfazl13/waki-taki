@@ -80,10 +80,15 @@ class LocalChannelManager(
         return Result.success(info)
     }
 
-    override suspend fun leaveChannel(id: ChannelId): Result<Unit> {
-        channelDao.delete(id.value)
-        memberDao.deleteAllForChannel(id.value)
-        return Result.success(Unit)
+    override suspend fun leaveChannel(id: ChannelId): Result<Unit> = try {
+        // Leaving must NOT wipe the channel from Room: one tap on "ترک کانال"
+        // used to delete the row permanently, with no warning and no way back.
+        // Leaving only ends this device's membership; deletion stays in
+        // [deleteChannel] behind its own explicit action.
+        memberDao.delete(id.value, ownDeviceId())
+        Result.success(Unit)
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     override suspend fun deleteChannel(id: ChannelId): Result<Unit> {

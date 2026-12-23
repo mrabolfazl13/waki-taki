@@ -57,17 +57,14 @@ private fun AuthForm(
     submit: (String, String?, String?) -> Unit,
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    var displayName by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var inviteCode by remember { mutableStateOf("") }
+    // Form state survives rotation / process recreation; plain remember()
+    // threw away what the user was typing on every configuration change.
+    var displayName by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var password by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    var inviteCode by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     val t = stTokens()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(vertical = 24.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
+    com.securetalk.core.design.StScreen {
         StTopBar(title = title)
         Spacer(Modifier.height(8.dp))
         StCard(Modifier.padding(horizontal = 16.dp)) {
@@ -75,13 +72,18 @@ private fun AuthForm(
                 value = displayName,
                 onValueChange = { displayName = it },
                 label = "نام نمایشی",
+                imeAction = if (needsPassword) androidx.compose.ui.text.input.ImeAction.Next else androidx.compose.ui.text.input.ImeAction.Done,
+                onImeAction = null,
             )
             if (needsPassword) {
                 Spacer(Modifier.height(12.dp))
                 StTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = "رمز عبور (اختیاری)",
+                    label = "رمز عبور",
+                    isPassword = true,
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                    imeAction = androidx.compose.ui.text.input.ImeAction.Done,
                 )
                 if (needsInvite) {
                     Spacer(Modifier.height(12.dp))
@@ -90,6 +92,7 @@ private fun AuthForm(
                         onValueChange = { inviteCode = it.uppercase() },
                         label = "کد دعوت (از مدیر)",
                         placeholder = "WT-XXXX-XXXX",
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Done,
                     )
                 }
             }
@@ -139,12 +142,7 @@ fun DeviceVerificationScreen(
 ) {
     val session by viewModel.session.collectAsState()
     val t = stTokens()
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(vertical = 24.dp),
-        verticalArrangement = Arrangement.Center,
-    ) {
+    com.securetalk.core.design.StScreen {
         StTopBar(title = "دستگاه تأیید شد")
         Spacer(Modifier.height(8.dp))
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.emerald) {

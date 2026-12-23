@@ -256,6 +256,7 @@ fun SecureTalkApp(
                 onInvite = { id ->
                     navController.navigate(Routes.CHANNEL_INVITE.replace("{channelId}", id))
                 },
+                onBack = { navController.popBackStack() },
             )
         }
         composable(Routes.MEMBERS) { entry ->

@@ -148,6 +148,44 @@ class LocalHostServerRelayTest {
         )
     }
 
+    @Test
+    fun `published prekey bundle round-trips through the relay`() {
+        val publisher = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
+        val requester = connect(GUEST_B).also { it.joinAndWait(CHANNEL) }
+
+        val bundle = com.securetalk.core.common.model.PreKeyBundleData(
+            deviceId = DeviceId(GUEST_A),
+            identitySigningPub = byteArrayOf(1, 2, 3),
+            signedPrekeyPub = byteArrayOf(4, 5, 6),
+            prekeySignature = byteArrayOf(7, 8),
+            identityEd25519Pub = byteArrayOf(9, 10),
+        )
+        publisher.send(WsProtocol.encode(WsCommand.BundlePublish(DeviceId(GUEST_A), bundle)))
+
+        requester.send(WsProtocol.encode(WsCommand.BundleRequest("req-1", DeviceId(GUEST_A))))
+        val offerText = requester.awaitText(4_000) { it.contains("\"keys.bundle.offer\"") }
+        assertNotNull("no bundle offer returned", offerText)
+        val offer = WsProtocol.decode(offerText!!)
+        assertTrue("decoded to $offer instead of BundleOffer", offer is WsEvent.BundleOffer)
+        offer as WsEvent.BundleOffer
+        assertEquals("req-1", offer.requestId)
+        assertTrue("bundle marked missing", offer.found)
+        val echoed = offer.bundle
+        assertNotNull(echoed)
+        // Fields must survive the relay byte-exact: a corrupted key breaks X3DH.
+        assertTrue(echoed!!.identitySigningPub.contentEquals(byteArrayOf(1, 2, 3)))
+        assertTrue(echoed.signedPrekeyPub.contentEquals(byteArrayOf(4, 5, 6)))
+        assertTrue(echoed.prekeySignature.contentEquals(byteArrayOf(7, 8)))
+        assertTrue(echoed.identityEd25519Pub!!.contentEquals(byteArrayOf(9, 10)))
+        assertEquals(GUEST_A, echoed.deviceId.value)
+
+        // An unknown device must fail FAST (found=false), not hang the sender.
+        requester.send(WsProtocol.encode(WsCommand.BundleRequest("req-2", DeviceId(GUEST_C))))
+        val missing = WsProtocol.decode(requester.awaitText(4_000) { it.contains("\"req-2\"") } ?: "")
+        assertTrue("decoded to $missing instead of BundleOffer", missing is WsEvent.BundleOffer)
+        assertTrue("missing device must answer found=false", (missing as WsEvent.BundleOffer).found.not() || missing.bundle == null)
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }

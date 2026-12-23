@@ -186,6 +186,14 @@ interface PushToTalkController {
     val floorState: StateFlow<com.securetalk.core.common.model.FloorState>
     val transmitting: StateFlow<Boolean>
 
+    /**
+     * Device currently holding the floor of the active channel WITHOUT being us
+     * (null = nobody else is speaking). The server broadcasts floor grants to
+     * everyone; without exposing this the far side saw an idle PTT button while
+     * someone was talking and had no idea the channel was busy.
+     */
+    val remoteSpeaker: StateFlow<com.securetalk.core.common.model.DeviceId?>
+
     /** press -> floor.request -> await granted -> start TX. */
     suspend fun press(): Result<Unit>
 

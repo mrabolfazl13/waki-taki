@@ -90,6 +90,13 @@ class LocalHostServer(
     /** deviceId -> display name, for the roster advertised to guests. */
     private val deviceNames = ConcurrentHashMap<String, String>()
     /**
+     * deviceId -> published PUBLIC prekey bundle (opaque JSON, stored verbatim).
+     * Offline there is no REST key directory, so peers fetch each other's bundle
+     * through this relay to open the pairwise sessions that carry sender keys.
+     * The host never holds private keys or group media keys (§2.2).
+     */
+    private val deviceBundles = ConcurrentHashMap<String, JsonObject>()
+    /**
      * Channels the host operator joined with this device. Kept separately from
      * [deviceChannels] so the roster can list the host as a real member from the
      * moment it picks a channel (its WS self-join may land a moment later).
@@ -172,6 +179,7 @@ class LocalHostServer(
         boundPort = -1
         sessions.clear()
         deviceChannels.clear()
+        deviceBundles.clear()
         hostChannels.clear()
         _pendingJoins.value = emptyList()
     }
@@ -241,6 +249,7 @@ class LocalHostServer(
                 } finally {
                     sessions.remove(deviceId, this)
                     deviceChannels.remove(deviceId)
+                    deviceBundles.remove(deviceId)
                     removePendingForDevice(deviceId)
                     handleDeviceLeft(deviceId)
                 }
@@ -382,6 +391,33 @@ class LocalHostServer(
                     })
                 }.toString()
                 sendTo(recipient, stamped)
+            }
+
+            "keys.bundle.publish" -> {
+                // Public keys only; stored verbatim so any member can later request it.
+                // The bundle is nested INSIDE `data` — reading it from the root object
+                // silently stored nothing and every lookup answered found=false.
+                val bundle = data["bundle"] as? JsonObject
+                if (bundle != null) {
+                    deviceBundles[senderId] = bundle
+                }
+            }
+
+            "keys.bundle.request" -> {
+                val target = str("device_id")
+                val requestId = str("request_id")
+                if (target.isBlank() || requestId.isBlank()) return
+                val found = deviceBundles[target]
+                val offer = buildJsonObject {
+                    put("type", "keys.bundle.offer")
+                    put("data", buildJsonObject {
+                        put("request_id", requestId)
+                        put("device_id", target)
+                        put("found", found != null)
+                        if (found != null) put("bundle", found)
+                    })
+                }.toString()
+                sendTo(senderId, offer)
             }
 
             "presence.update" -> {

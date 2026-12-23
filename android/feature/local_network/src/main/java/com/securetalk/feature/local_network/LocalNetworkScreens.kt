@@ -25,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -448,14 +449,10 @@ fun HostSetupScreen(
     val error by viewModel.error.collectAsState()
     val voiceChannel by viewModel.hostVoiceChannel.collectAsState()
     var selectedChannel by remember { mutableStateOf<String?>(null) }
-    var newChannelName by remember { mutableStateOf("") }
+    var newChannelName by rememberSaveable { mutableStateOf("") }
     val t = stTokens()
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
+    com.securetalk.core.design.StScreen(modifier = Modifier.verticalScroll(rememberScrollState())) {
         StTopBar(title = "میزبان آفلاین")
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.teal) {
             Text(
@@ -730,11 +727,7 @@ fun HotspotGuideScreen(
     val context = LocalContext.current
     val hosts by viewModel.hosts.collectAsState()
     val t = stTokens()
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
+    com.securetalk.core.design.StScreen(modifier = Modifier.verticalScroll(rememberScrollState())) {
         StTopBar(title = "راه\u200cاندازی هات\u200cاسپات", onBack = onBack)
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.amber) {
             Text(
@@ -805,11 +798,7 @@ fun LocalJoinScreen(
         if (initialPayload.isNotBlank()) viewModel.joinByQrPayload(initialPayload)
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
+    com.securetalk.core.design.StScreen(modifier = Modifier.verticalScroll(rememberScrollState())) {
         StTopBar(title = "ورود به شبکه آفلاین")
         Spacer(Modifier.height(4.dp))
         StButton("جستجوی میزبان\u200cها (NSD)", viewModel::probe, Modifier.padding(horizontal = 16.dp).fillMaxWidth(), style = StButtonStyle.Ghost)

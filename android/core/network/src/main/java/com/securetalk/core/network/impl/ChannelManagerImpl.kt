@@ -120,8 +120,9 @@ class ChannelManagerImpl(
 
     override suspend fun leaveChannel(id: ChannelId): Result<Unit> = try {
         api.leaveChannel(id.value)
-        channelDao.delete(id.value)
-        memberDao.deleteAllForChannel(id.value)
+        // Membership is dropped server-side; the local channel row STAYS so the
+        // user can re-enter later. Deleting it here made "ترک کانال" silently
+        // destroy the user's saved channel.
         Result.success(Unit)
     } catch (e: Exception) {
         Result.failure(e)

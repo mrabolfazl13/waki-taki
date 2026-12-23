@@ -93,6 +93,28 @@ import androidx.compose.foundation.Canvas
 @Composable
 fun stTokens(): StExtended = LocalStExtended.current
 
+/**
+ * Standard full-screen scaffold.
+ *
+ * The app runs edge-to-edge, so WITHOUT this wrapper every screen drew under the
+ * status bar, the gesture navigation bar and the keyboard — the PTT control and
+ * the bottom action rows were literally unreachable. Every screen composes its
+ * content inside [StScreen].
+ */
+@Composable
+fun StScreen(
+    modifier: Modifier = Modifier,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .systemBarsPadding()
+            .imePadding(),
+        content = content,
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Buttons
 // ---------------------------------------------------------------------------
@@ -396,7 +418,8 @@ fun StChip(text: String, modifier: Modifier = Modifier, accent: Color? = null) {
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         accent?.let { Box(Modifier.size(6.dp).clip(CircleShape).background(it)) }
-        Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = t.greyText)
+        // No .uppercase(): meaningless on Persian and shouty on Latin.
+        Text(text, style = MaterialTheme.typography.labelSmall, color = t.greyText)
     }
 }
 
@@ -425,8 +448,9 @@ fun StSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Mod
 // ---------------------------------------------------------------------------
 
 /**
- * Lightweight waveform: N bars driven by [level] (0..1) plus a gentle idle
- * shimmer when idle. Canvas-only — no bitmap allocation, cheap recomposition.
+ * Lightweight waveform: N bars driven by [level] (0..1). Animates ONLY while
+ * [active]; the old version span an infinite transition unconditionally, which
+ * kept rendering frames forever even on a fully idle screen.
  */
 @Composable
 fun StWaveform(
@@ -438,13 +462,18 @@ fun StWaveform(
 ) {
     val t = stTokens()
     val barColor = color ?: t.emerald
-    val transition = rememberInfiniteTransition(label = "wave")
-    val phase by transition.animateFloat(
-        initialValue = 0f, targetValue = (2 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
-        label = "phase",
-    )
     val lv = if (level.isNaN()) 0f else level.coerceIn(0f, 1f)
+    // Conditional transition: no idle screen should pay for an animation.
+    val phase: Float = if (active) {
+        val transition = rememberInfiniteTransition(label = "wave")
+        transition.animateFloat(
+            initialValue = 0f, targetValue = (2 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing)),
+            label = "phase",
+        ).value
+    } else {
+        0f
+    }
     Canvas(modifier = modifier.height(40.dp)) {
         val w = size.width / barCount
         val mid = size.height / 2
@@ -454,7 +483,7 @@ fun StWaveform(
                 val a = (Math.sin((phase + p * 6.0)).toFloat() + 1f) / 2f
                 0.15f + a * 0.85f * (0.35f + lv * 0.65f)
             } else {
-                0.10f + ((Math.sin(phase + p * 4.0).toFloat() + 1f) / 2f) * 0.08f
+                0.12f
             }
             val h = size.height * wave.coerceIn(0.08f, 1f)
             drawRoundRect(
@@ -538,7 +567,7 @@ fun StateBlock(
 // ---------------------------------------------------------------------------
 
 @Composable
-fun OfflineBanner(visible: Boolean, text: String = "OFFLINE — transmit unavailable") {
+fun OfflineBanner(visible: Boolean, text: String = "اتصال قطع است — ارسال صدا ممکن نیست") {
     androidx.compose.animation.AnimatedVisibility(visible) {
         val t = stTokens()
         Row(
@@ -548,7 +577,7 @@ fun OfflineBanner(visible: Boolean, text: String = "OFFLINE — transmit unavail
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.Center,
         ) {
-            Text(text.uppercase(), style = MaterialTheme.typography.labelSmall, color = t.txRed)
+            Text(text, style = MaterialTheme.typography.labelSmall, color = t.txRed)
         }
     }
 }
@@ -578,6 +607,7 @@ fun PttButton(
     val t = stTokens()
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
+    val haptics = LocalHapticFeedback.current
     val accent = when {
         error -> t.txRed
         isSpeaking -> t.txRed
@@ -591,17 +621,43 @@ fun PttButton(
     }
     val scale by animateFloatAsState(targetScale, tween(StMotion.FastMs), label = "pttScale")
 
-    val ringTransition = rememberInfiniteTransition(label = "ring")
-    val ringAlpha by ringTransition.animateFloat(
-        initialValue = 0.7f, targetValue = 0f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
-        label = "ringAlpha",
-    )
-    val ringRadius by ringTransition.animateFloat(
-        initialValue = 0.55f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
-        label = "ringRadius",
-    )
+    // Halo rings exist ONLY in the busy states; an unconditional infinite
+    // transition used to render frames forever even while idle.
+    val ringAlpha: Float
+    val ringRadius: Float
+    if (isSpeaking || isQueueing || connecting) {
+        val ringTransition = rememberInfiniteTransition(label = "ring")
+        ringAlpha = ringTransition.animateFloat(
+            initialValue = 0.7f, targetValue = 0f,
+            animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
+            label = "ringAlpha",
+        ).value
+        ringRadius = ringTransition.animateFloat(
+            initialValue = 0.55f, targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
+            label = "ringRadius",
+        ).value
+    } else {
+        ringAlpha = 0f
+        ringRadius = 0.55f
+    }
+
+    val stateLabel = when {
+        error -> "خطا در ارسال"
+        isSpeaking -> "در حال ارسال صدا"
+        isQueueing -> "در صف صحبت"
+        connecting -> "در حال اتصال"
+        enabled -> "آماده — نگه دارید"
+        else -> "برای ارسال متصل شوید"
+    }
+    val innerLabel = when {
+        error -> "خطا"
+        isSpeaking -> "پخش زنده"
+        isQueueing -> "صف ${(queuePosition ?: 0).faNum()}"
+        connecting -> "اتصال"
+        enabled -> "صحبت"
+        else -> "آفلاین"
+    }
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(contentAlignment = Alignment.Center) {
@@ -635,7 +691,21 @@ fun PttButton(
                         indication = null,
                         enabled = enabled,
                         onClick = { /* press semantics handled below */ },
-                    ),
+                    )
+                    // TalkBack: it IS a button, its state is announced, and the
+                    // long-click emulates hold-to-talk for non-touch use.
+                    .semantics {
+                        role = Role.Button
+                        contentDescription = "دکمهٔ صحبت"
+                        stateDescription = stateLabel
+                        onLongClick {
+                            if (enabled) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onPttDown()
+                            }
+                            true // handled
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -648,14 +718,7 @@ fun PttButton(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = when {
-                            error -> "ERROR"
-                            isSpeaking -> "ON AIR"
-                            isQueueing -> "QUEUED ${queuePosition ?: "?"}"
-                            connecting -> "CONNECTING"
-                            enabled -> "HOLD"
-                            else -> "OFFLINE"
-                        },
+                        text = innerLabel,
                         style = MaterialTheme.typography.labelLarge,
                         color = if (enabled || error) accent else t.greyText,
                     )
@@ -669,8 +732,10 @@ fun PttButton(
                         if (!enabled) return@pointerInput
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false)
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onPttDown()
                             waitForUpOrCancellation()
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             onPttUp()
                         }
                     },
@@ -678,14 +743,7 @@ fun PttButton(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = when {
-                error -> "TRANSMIT FAILED — RETRY"
-                isSpeaking -> "RELEASE TO END TRANSMISSION"
-                isQueueing -> "IN QUEUE — POSITION ${queuePosition ?: "?"}"
-                connecting -> "ESTABLISHING SECURE CHANNEL..."
-                enabled -> "HOLD TO TALK"
-                else -> "CONNECT TO TRANSMIT"
-            },
+            text = stateLabel,
             style = MaterialTheme.typography.labelSmall,
             color = t.greyText,
             textAlign = TextAlign.Center,
@@ -731,43 +789,38 @@ fun StTopBar(
     onBack: (() -> Unit)? = null,
     trailing: @Composable (() -> Unit)? = null,
 ) {
-    val t = stTokens()
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (onBack != null) {
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .border(1.dp, t.border, CircleShape)
-                    .clickable(onClick = onBack),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("‹", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-            }
+            // AutoMirrored ArrowBack flips itself in RTL; the old Text("‹")
+            // pointed the wrong way and had no label for TalkBack.
+            StIconButton(
+                icon = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = "بازگشت",
+                onClick = onBack,
+            )
         }
         Text(
             title,
             style = MaterialTheme.typography.titleLarge,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
         )
         trailing?.invoke()
     }
 }
 
-/** Monospace section label with accent tick. */
+/** Section label with accent tick (Persian text is never upper-cased). */
 @Composable
 fun StSectionLabel(text: String, modifier: Modifier = Modifier) {
     val t = stTokens()
     Row(modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(4.dp, 14.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
         Spacer(Modifier.width(8.dp))
-        Text(text.uppercase(), style = MaterialTheme.typography.labelLarge, color = t.greyText)
+        Text(text, style = MaterialTheme.typography.labelLarge, color = t.greyText)
     }
 }

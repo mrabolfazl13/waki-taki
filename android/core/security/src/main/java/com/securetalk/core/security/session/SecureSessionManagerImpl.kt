@@ -82,7 +82,17 @@ class SecureSessionManagerImpl(
     }
 
     override suspend fun decryptFromPeer(peer: DeviceId, ciphertext: ByteArray, aad: ByteArray): Result<ByteArray> {
-        val session = sessions[peer.value]
+        // First-ever envelope from a peer arrives WITH its X3DH header: the sender
+        // initiated the session against our published bundle. The old code required
+        // ensureSession() to have already run — impossible for a first contact
+        // offline (no directory answer for OUR side either) — so the very first
+        // sender-key envelope from every peer was dropped and media stayed
+        // undecryptable. Build the responder session lazily from the header.
+        var state = sessions[peer.value]
+        if (state == null && hasX3dhHeader(ciphertext)) {
+            state = SessionState(peer, DoubleRatchetLite(engine)).also { sessions[peer.value] = it }
+        }
+        val session = state
             ?: return Result.failure(IllegalStateException("No session for $peer"))
         return try {
             var offset = 0
@@ -118,6 +128,9 @@ class SecureSessionManagerImpl(
     override suspend fun resetSession(peer: DeviceId) {
         sessions.remove(peer.value)?.ratchet?.drop(peer.value)
     }
+
+    private fun hasX3dhHeader(ciphertext: ByteArray): Boolean =
+        ciphertext.size >= 1 + 32 + 32 + 8 + 8 && ciphertext[0] == X3dhLite.VERSION
 
     override suspend fun resetAll() {
         sessions.keys.toList().forEach { resetSession(DeviceId(it)) }

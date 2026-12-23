@@ -41,6 +41,7 @@ class SessionController @Inject constructor(
     private val modeHolder: ModeHolder,
     private val auth: AuthRepository,
     private val channelDao: ChannelDao,
+    private val identity: com.securetalk.core.security.session.DeviceIdentityManager,
     @com.securetalk.app.di.LocalTransportQualifier
     private val localTransport: com.securetalk.core.network.transport.LocalTransport,
     private val settings: com.securetalk.core.database.data.SettingsRepository,
@@ -78,6 +79,18 @@ class SessionController @Inject constructor(
                 if (session.authenticated && transport.state.value != TransportState.CONNECTED) {
                     runCatching { transport.connect() }
                 }
+            }
+        }
+
+        scope.launch {
+            // Publish our PUBLIC prekey bundle to the local host as soon as the
+            // offline socket opens (and again after every reconnect — the host
+            // drops all per-socket state). Peers fetch it from the relay to open
+            // the pairwise sessions that carry sender keys; without this the
+            // sender-key distribution had no directory to ask and offline voice
+            // stayed silent even though the connection looked healthy.
+            localTransport.state.collect { state ->
+                if (state == TransportState.CONNECTED) publishLocalBundle()
             }
         }
 
@@ -153,6 +166,7 @@ class SessionController @Inject constructor(
     /** A successful WS join is the point at which playback and key pull begin. */
     private fun onJoined(event: WsEvent.Joined) {
         setActiveChannelForPlayback(event.channelId.value)
+        publishLocalBundle()
         scope.launch { channelDao.updateEnabled(event.channelId.value, event.enabled) }
         scope.launch {
             (envelopeTransport as? com.securetalk.core.network.impl.EnvelopeTransportImpl)
@@ -160,6 +174,25 @@ class SessionController @Inject constructor(
                 ?.onSuccess { envelopes ->
                     envelopes.forEach { groupKeyManager.handleEnvelopeReceived(it) }
                 }
+        }
+    }
+
+    /**
+     * Publishes this device's PUBLIC prekey bundle to the local host relay, so any
+     * peer can open an X3DH session with us and hand us its sender key. Public key
+     * material only; the host stores it opaquely (§2.2).
+     */
+    private fun publishLocalBundle() {
+        scope.launch {
+            runCatching {
+                val bundle = identity.publicBundle()
+                localTransport.send(
+                    com.securetalk.core.common.protocol.WsCommand.BundlePublish(
+                        bundle.deviceId,
+                        bundle,
+                    ),
+                )
+            }
         }
     }
 

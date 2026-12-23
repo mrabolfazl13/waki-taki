@@ -157,8 +157,10 @@ class SenderKeyManager(
         try {
             val me = identityManager.ensureIdentity().identity.deviceId
             if (envelope.recipientDeviceId != me) return Result.success(Unit) // not for us; ignore
-            val session = sessionManager.ensureSession(envelope.senderDeviceId, null).getOrNull()
-                ?: return Result.failure(IllegalStateException("No session with ${envelope.senderDeviceId}"))
+            // NOTE: no ensureSession() here. The first envelope from a peer carries
+            // the X3DH header; decryptFromPeer builds the responder session from it.
+            // Requiring ensureSession() to have succeeded beforehand made the very
+            // first sender-key envelope undecryptable ("no prekey bundle" offline).
             val aad = aadForEnvelope(envelope.channelId, envelope.epoch)
             val plaintext = sessionManager.decryptFromPeer(envelope.senderDeviceId, envelope.ciphertext, aad)
                 .getOrThrow()

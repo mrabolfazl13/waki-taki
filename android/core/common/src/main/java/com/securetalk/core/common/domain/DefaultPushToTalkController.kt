@@ -51,6 +51,38 @@ class DefaultPushToTalkController(
     private val _transmitting = MutableStateFlow(false)
     override val transmitting: StateFlow<Boolean> = _transmitting.asStateFlow()
 
+    private val _remoteSpeaker = MutableStateFlow<DeviceId?>(null)
+    override val remoteSpeaker: StateFlow<DeviceId?> = _remoteSpeaker.asStateFlow()
+
+    /**
+     * The remote-floor mirror runs on its OWN scope, deliberately not on
+     * [controllerScope]: callers inject their scope (in tests a TestScope), and
+     * an eternally-active collector there would keep the test from completing.
+     */
+    private val eventScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+
+    init {
+        // Mirror the server's floor broadcasts so the UI can show "someone is
+        // speaking" even while this device is idle — half-duplex is only honest
+        // when the busy state is visible.
+        eventScope.launch {
+            transport.events.collect { event ->
+                when (event) {
+                    is WsEvent.FloorGranted ->
+                        _remoteSpeaker.value = event.holder.takeIf { it != ownDeviceId }
+                    is WsEvent.FloorReleased -> _remoteSpeaker.value = null
+                    is WsEvent.FloorEvent ->
+                        _remoteSpeaker.value = if (event.state == "speaking") {
+                            event.holder?.takeIf { it != ownDeviceId }
+                        } else {
+                            null
+                        }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
     private var activeChannelId: ChannelId? = null
     private var captureJob: Job? = null
     private var leaseJob: Job? = null
@@ -216,6 +248,7 @@ class DefaultPushToTalkController(
         captureJob?.cancel()
         leaseJob?.cancel()
         controllerScope.cancel()
+        eventScope.cancel()
         _transmitting.value = false
         _floorState.value = FloorState.Idle
     }

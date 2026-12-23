@@ -14,6 +14,7 @@ import com.securetalk.core.common.model.AudioRoute
 import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.ChannelInfo
 import com.securetalk.core.common.model.ConnectionState
+import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.FloorState
 import com.securetalk.core.common.model.Member
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -40,6 +41,13 @@ class ChannelViewModel @Inject constructor(
 
     val floorState: StateFlow<FloorState> = ptt.floorState
     val transmitting: StateFlow<Boolean> = ptt.transmitting
+
+    /**
+     * Someone ELSE holding the floor right now. The server broadcasts grants to
+     * every member; showing it keeps half-duplex honest — the far side sees the
+     * channel is busy instead of an idle PTT button that silently queues.
+     */
+    val remoteSpeaker: StateFlow<DeviceId?> = ptt.remoteSpeaker
     val members: StateFlow<List<Member>> = presence.activeChannelMembers
     val connectionState: StateFlow<ConnectionState> = connectionMonitor.state
     val audioRoute: StateFlow<AudioRoute> = audioEngine.route

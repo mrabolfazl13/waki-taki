@@ -1,15 +1,9 @@
 package com.securetalk.feature.home
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,10 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
@@ -44,14 +35,15 @@ import com.securetalk.core.common.domain.ConnectionTransition
 import com.securetalk.core.common.model.ChannelInfo
 import com.securetalk.core.common.model.ConnectionState
 import com.securetalk.core.design.ConnectionBadge
-import com.securetalk.core.design.PttButton
 import com.securetalk.core.design.StAvatar
 import com.securetalk.core.design.StButton
+import com.securetalk.core.design.StButtonStyle
 import com.securetalk.core.design.StCard
 import com.securetalk.core.design.StChip
-import com.securetalk.core.design.StColors
+import com.securetalk.core.design.StScreen
 import com.securetalk.core.design.StSectionLabel
 import com.securetalk.core.design.StateBlock
+import com.securetalk.core.design.faNum
 import com.securetalk.core.design.stTokens
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.SharingStarted
@@ -112,9 +104,13 @@ class HomeViewModel @Inject constructor(
 }
 
 /**
- * Command Center — the main screen. Shows network state, encryption status,
- * active channel hero, quick channel access and a primary PTT action that
- * routes into the channel (floor control lives in the channel session).
+ * خانه — «کانال من».
+ *
+ * Single-purpose structure (UX audit H-1): a short status header, the channel
+ * list as the ONLY primary surface (one tap = connect + enter the talk screen),
+ * and secondary actions pinned to the bottom. The old screen competed with a
+ * crypto hero card, a fake PTT button that merely navigated, and three equal
+ * secondary buttons — nothing told the user where to start.
  */
 @Composable
 fun HomeScreen(
@@ -139,15 +135,8 @@ fun HomeScreen(
         ConnectionState.LOCAL_AVAILABLE -> "حالت محلی"
         ConnectionState.OFFLINE -> "آفلاین"
     }
-    // Nothing is active until the user says so: a channel is entered from the list
-    // below, which is what makes "select, connect, talk" an explicit three steps.
-    val activeChannel = channels.firstOrNull { it.id.value == selectedId }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-    ) {
+    StScreen {
         // ---- status strip ---------------------------------------------------
         Row(
             Modifier
@@ -156,8 +145,8 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("مرکز فرماندهی", style = MaterialTheme.typography.labelSmall, color = t.greyText)
                 Text("واکی‌تاکی", style = MaterialTheme.typography.titleLarge)
+                Text("گفت‌وگوی گروهی امن", style = MaterialTheme.typography.labelSmall, color = t.greyText)
             }
             ConnectionBadge(state = connectionLabel, connected = online, degraded = degraded)
         }
@@ -174,65 +163,9 @@ fun HomeScreen(
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StButton("رفتن به حالت محلی", viewModel::confirmSwitchToLocal, compact = true)
-                        StButton("ماندن آنلاین", viewModel::stayOnline, compact = true, style = com.securetalk.core.design.StButtonStyle.Ghost)
+                        StButton("ماندن آنلاین", viewModel::stayOnline, compact = true, style = StButtonStyle.Ghost)
                     }
                 }
-            }
-        }
-
-        // ---- crypto / link hero ----------------------------------------------
-        StCard(
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            accent = if (online) t.emerald else t.txRed,
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("رمزنگاری سرتاسری فعال", style = MaterialTheme.typography.labelLarge, color = t.emerald)
-                    Text(
-                        "رمزنگاری گروهی با کلید فرستنده؛ بازپخش‌کننده‌ها فقط بسته‌های رمز و نامفهوم می‌بینند",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = t.greyText,
-                    )
-                }
-                StChip(if (online) "اتصال امن" else "بدون اتصال", accent = if (online) t.emerald else t.txRed)
-            }
-        }
-
-        // ---- active channel / PTT hero ---------------------------------------
-        if (activeChannel != null) {
-            // PTT only makes sense inside the channel the user entered.
-            val selected = activeChannel
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(selected.name, style = MaterialTheme.typography.headlineMedium)
-                Spacer(Modifier.height(4.dp))
-                StChip(
-                    "${selected.memberCount} عضو · دوره ${selected.epoch}" +
-                        (if (selected.isLocal) " · محلی" else "") +
-                        (if (!selected.enabled) " · خاموش" else ""),
-                )
-                Spacer(Modifier.height(14.dp))
-                PttButton(
-                    isSpeaking = false,
-                    isQueueing = false,
-                    queuePosition = null,
-                    connecting = false,
-                    error = false,
-                    enabled = selected.enabled,
-                    onPttDown = { onOpenChannel(selected.id.value, selected.name) },
-                    onPttUp = { },
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    if (selected.enabled) "برای گرفتن کف صحبت، کانال را باز کنید"
-                    else "سازنده کانال آن را روشن نکرده است؛ فعلاً فقط می‌توانید گوش دهید.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = t.greyText,
-                )
             }
         }
 
@@ -248,14 +181,9 @@ fun HomeScreen(
         } else {
             Column(Modifier.padding(horizontal = 16.dp)) {
                 channels.forEach { channel ->
-                    val isSelected = channel.id.value == selectedId
                     StCard(
                         Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        accent = when {
-                            isSelected -> t.emerald
-                            !channel.enabled -> t.txRed
-                            else -> t.greyText
-                        },
+                        accent = if (!channel.enabled) t.txRed else t.greyText,
                         onClick = {
                             // One tap = connect to that channel, then open the talk
                             // screen. The channel list is the entry point, so the user
@@ -272,7 +200,7 @@ fun HomeScreen(
                             Column(Modifier.weight(1f)) {
                                 Text(channel.name, style = MaterialTheme.typography.titleMedium)
                                 Text(
-                                    "${channel.memberCount} عضو · دوره ${channel.epoch}" +
+                                    "${channel.memberCount.faNum()} عضو" +
                                         (if (channel.isLocal) " · محلی" else "") +
                                         (if (!channel.enabled) " · خاموش" else ""),
                                     style = MaterialTheme.typography.labelSmall,
@@ -280,43 +208,35 @@ fun HomeScreen(
                                 )
                             }
                             StChip(
-                                when {
-                                    isSelected -> "متصل"
-                                    !channel.enabled -> "خاموش"
-                                    else -> "انتخاب"
-                                },
-                                accent = when {
-                                    isSelected -> t.emerald
-                                    !channel.enabled -> t.txRed
-                                    else -> t.teal
-                                },
+                                if (!channel.enabled) "خاموش" else "ورود",
+                                accent = if (!channel.enabled) t.txRed else t.teal,
                             )
                         }
                     }
                 }
-                if (selectedId == null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "روی یک کانال بزنید تا به آن متصل شوید و صفحهٔ صحبت باز شود.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = t.greyText,
-                    )
-                }
             }
         }
 
-        // ---- bottom actions ------------------------------------------------------
-        Spacer(Modifier.height(14.dp))
+        // ---- secondary actions (never compete with the channel list) -----------
+        Spacer(Modifier.weight(1f))
         Row(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StButton("کانال‌ها", onGoChannels, Modifier.weight(1f), style = com.securetalk.core.design.StButtonStyle.Ghost, compact = true)
-            StButton("آفلاین", onGoLocalNetwork, Modifier.weight(1f), style = com.securetalk.core.design.StButtonStyle.Ghost, compact = true)
-            StButton("تنظیمات", onGoSettings, Modifier.weight(1f), style = com.securetalk.core.design.StButtonStyle.Ghost, compact = true)
+            StButton("ساخت کانال", onGoChannels, Modifier.weight(1f), style = StButtonStyle.Primary)
+            StButton("پیوستن با کد", onGoChannels, Modifier.weight(1f), style = StButtonStyle.Ghost)
         }
-        Spacer(Modifier.height(24.dp))
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            StButton("حالت آفلاین", onGoLocalNetwork, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
+            StButton("تنظیمات", onGoSettings, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
+        }
+        Spacer(Modifier.height(12.dp))
     }
 }

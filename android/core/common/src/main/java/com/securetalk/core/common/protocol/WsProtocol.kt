@@ -4,6 +4,7 @@ import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.MediaPacket
 import com.securetalk.core.common.model.MediaPacketCodec
+import com.securetalk.core.common.model.PreKeyBundleData
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -42,6 +43,23 @@ sealed interface WsCommand {
         val recipient: DeviceId,
         val epoch: Long,
         val envelopeBase64: String,
+    ) : WsCommand
+
+    /**
+     * Publish this device's PUBLIC prekey bundle (identity point, signed prekey,
+     * signature, Ed25519 verify key, one-time prekey) so peers can open pairwise
+     * sessions offline. The bundle holds public key material only; the host stores
+     * it opaquely and never holds group media keys.
+     */
+    data class BundlePublish(
+        val deviceId: DeviceId,
+        val bundle: PreKeyBundleData,
+    ) : WsCommand
+
+    /** Ask the host for [target]'s published bundle. Answered by [WsEvent.BundleOffer]. */
+    data class BundleRequest(
+        val requestId: String,
+        val target: DeviceId,
     ) : WsCommand
     data object Ping : WsCommand
 }
@@ -105,6 +123,18 @@ sealed interface WsEvent {
         val epoch: Long,
         val envelope: ByteArray,
     ) : WsEvent
+
+    /**
+     * Answer to [WsCommand.BundleRequest]: the published PUBLIC bundle of the
+     * requested device, or `found = false` when the device never published one
+     * (pairwise session establishment then fails fast instead of hanging).
+     */
+    data class BundleOffer(
+        val requestId: String,
+        val deviceId: DeviceId,
+        val found: Boolean,
+        val bundle: PreKeyBundleData?,
+    ) : WsEvent
     enum class ChannelEventKind { MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED, EPOCH_ROTATED }
     data class ChannelEvent(val channelId: ChannelId, val kind: ChannelEventKind, val detail: String) : WsEvent
     /** Owner opened/closed PTT; local channel cache follows the server. */
@@ -162,6 +192,20 @@ object WsProtocol {
                     put("recipient_device_id", command.recipient.value)
                     put("epoch", command.epoch)
                     put("envelope", command.envelopeBase64)
+                }
+            }
+            is WsCommand.BundlePublish -> {
+                type = "keys.bundle.publish"
+                buildJsonObject {
+                    put("device_id", command.deviceId.value)
+                    put("bundle", bundleToJson(command.bundle))
+                }
+            }
+            is WsCommand.BundleRequest -> {
+                type = "keys.bundle.request"
+                buildJsonObject {
+                    put("request_id", command.requestId)
+                    put("device_id", command.target.value)
                 }
             }
             WsCommand.Ping -> {
@@ -259,6 +303,15 @@ object WsProtocol {
                 long("epoch") ?: 0L,
                 java.util.Base64.getDecoder().decode(str("envelope") ?: return null),
             )
+            "keys.bundle.offer" -> {
+                val bundleObj = data["bundle"] as? JsonObject
+                WsEvent.BundleOffer(
+                    str("request_id") ?: "",
+                    DeviceId(str("device_id") ?: return null),
+                    bool("found") ?: false,
+                    if (bool("found") == true) bundleObj?.let(::bundleFromJson) else null,
+                )
+            }
             "channel.event" -> {
                 val channelId = ChannelId(str("channel_id") ?: return null)
                 if ((str("event") ?: str("kind"))?.lowercase() == "channel.enabled") {
@@ -315,6 +368,56 @@ object WsProtocol {
 
     private fun kotlinx.serialization.json.JsonPrimitive.contentOrNullCompat(): String? =
         if (this is kotlinx.serialization.json.JsonNull) null else this.content
+
+    // ---- prekey bundle (de)serialization ------------------------------------------------
+
+    /** Hex-encodes every public field of a [PreKeyBundleData] into a JSON object. */
+    fun bundleToJson(bundle: PreKeyBundleData): JsonObject = buildJsonObject {
+        put("device_id", bundle.deviceId.value)
+        put("identity_pub", hex(bundle.identitySigningPub))
+        put("signing_pub", hex(bundle.identityEd25519Pub ?: ByteArray(0)))
+        put("signed_prekey", hex(bundle.signedPrekeyPub))
+        put("prekey_signature", hex(bundle.prekeySignature))
+        bundle.oneTimePrekeyPub?.let { put("otp_pub", hex(it)) }
+        bundle.oneTimePrekeyId?.let { put("otp_id", it) }
+    }
+
+    /** Inverse of [bundleToJson]; null when a required field is missing. */
+    fun bundleFromJson(obj: JsonObject): PreKeyBundleData? {
+        fun str(key: String): String? = obj[key]?.let {
+            (it as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { p -> p !is kotlinx.serialization.json.JsonNull }?.content
+        }
+        fun bytes(key: String): ByteArray = str(key)?.let(::unhex) ?: ByteArray(0)
+        val deviceId = str("device_id") ?: return null
+        val identityPub = bytes("identity_pub")
+        val signedPrekey = bytes("signed_prekey")
+        val signature = bytes("prekey_signature")
+        if (identityPub.isEmpty() || signedPrekey.isEmpty() || signature.isEmpty()) return null
+        val otpPub = str("otp_pub")?.let(::unhex)
+        val otpId = (obj["otp_id"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { it !is kotlinx.serialization.json.JsonNull }?.content?.toLongOrNull()
+        return PreKeyBundleData(
+            deviceId = DeviceId(deviceId),
+            identitySigningPub = identityPub,
+            signedPrekeyPub = signedPrekey,
+            prekeySignature = signature,
+            oneTimePrekeyPub = otpPub,
+            oneTimePrekeyId = otpId,
+            identityEd25519Pub = str("signing_pub")?.let(::unhex)?.takeIf { it.isNotEmpty() },
+        )
+    }
+
+    private fun hex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it) }
+
+    private fun unhex(hex: String): ByteArray {
+        val clean = if (hex.length % 2 == 1) "0$hex" else hex
+        val out = ByteArray(clean.length / 2)
+        for (i in out.indices) {
+            out[i] = ((Character.digit(clean[2 * i], 16) shl 4) or Character.digit(clean[2 * i + 1], 16)).toByte()
+        }
+        return out
+    }
 
     /** Decode a binary media frame to [WsEvent.MediaReceived], or null when malformed. */
     fun decodeMedia(bytes: ByteArray): WsEvent.MediaReceived? =

@@ -473,3 +473,31 @@
 - Verification: `:core:common:testDebugUnitTest` 15/15, `:core:network:testDebugUnitTest`
   12/12, `:app:compileDebugKotlin` and `:app:compileReleaseKotlin` both green.
 - Version: versionCode 8 / 0.1.7, backend `APP_VERSION=0.1.7`, web `0.1.7`.
+
+### T-6.A8 - Offline key distribution works: bundle relay + responder sessions + UX overhaul (v0.1.8)
+
+**Root cause of "no audio at all offline":** pairwise session establishment asked the
+online REST key directory, which cannot answer without internet → no X3DH session →
+no sender-key envelopes → every media packet failed decryption (silence, both sides).
+Second defect: `handleEnvelopeReceived` required `ensureSession` to have succeeded,
+so the FIRST envelope from every peer (the one carrying the X3DH header) was dropped.
+
+**Fixes**
+- `WsProtocol`: `BundlePublish`/`BundleRequest` commands + `BundleOffer` event with
+  hex-serialized `PreKeyBundleData` round-trip helpers.
+- `LocalHostServer`: stores published public bundles per device, answers
+  `keys.bundle.request` (found/false), purges on disconnect/stop.
+- `LocalPreKeyBundleDirectory`: mode-aware offline bundle lookup over the WS relay.
+- `SessionController`: publishes own public bundle on local-socket open and on join.
+- `SecureSessionManagerImpl.decryptFromPeer`: lazily builds the responder session
+  from an incoming X3DH header (first contact works).
+- Half-duplex visibility: `PushToTalkController.remoteSpeaker` mirrors foreign floor
+  grants; ActiveChannelScreen shows who is speaking and queues the press.
+
+**UX overhaul** — StScreen insets on all main screens, RTL back icon (48dp + label),
+accessible PTTButton (role/state/haptics/Persian labels), Persian numerals, one-purpose
+Home redesign (crypto hero + fake PTT removed), password masking + rememberSaveable,
+leaveChannel no longer deletes the channel row (both managers), channel settings got a
+back button, idle animations gated, uppercase() removed from Persian labels.
+
+**Tests**: `LocalHostServerRelayTest` gained the bundle relay round-trip case.

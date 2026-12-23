@@ -342,7 +342,21 @@ object AppModule {
         engine: CryptoEngine,
         identity: DeviceIdentityManager,
         auth: AuthRepository,
-    ): SecureSessionManager = SecureSessionManagerImpl(engine, identity, auth)
+        transport: CommunicationTransport,
+        mode: ModeHolder,
+    ): SecureSessionManager {
+        // OFFLINE the REST key directory cannot answer (no internet), so pairwise
+        // sessions were never created, no sender key was distributed and every
+        // media packet failed to decrypt — total silence with a green "connected".
+        // Route bundle lookups through the local host relay in local mode.
+        // (Constructed inline: the class is not @Inject-annotated.)
+        val localBundles = com.securetalk.core.network.impl.LocalPreKeyBundleDirectory(transport)
+        val directory = object : com.securetalk.core.security.session.PreKeyBundleDirectory {
+            override suspend fun bundleFor(deviceId: com.securetalk.core.common.model.DeviceId): Result<com.securetalk.core.common.model.PreKeyBundleData?> =
+                if (mode.useLocal) localBundles.bundleFor(deviceId) else auth.bundleFor(deviceId)
+        }
+        return SecureSessionManagerImpl(engine, identity, directory)
+    }
 
     @Provides
     @Singleton

@@ -52,6 +52,7 @@ import com.securetalk.core.design.StCard
 import com.securetalk.core.design.StChip
 import com.securetalk.core.design.StTopBar
 import com.securetalk.core.design.StateBlock
+import com.securetalk.core.design.faNum
 import com.securetalk.core.design.OfflineBanner
 import com.securetalk.core.design.stTokens
 import com.securetalk.core.permissions.RequestPermissions
@@ -72,6 +73,7 @@ fun ActiveChannelScreen(
     viewModel: ChannelViewModel = hiltViewModel(),
 ) {
     val floorState by viewModel.floorState.collectAsState()
+    val remoteSpeaker by viewModel.remoteSpeaker.collectAsState()
     val members by viewModel.members.collectAsState()
     val connection by viewModel.connectionState.collectAsState()
     val route by viewModel.audioRoute.collectAsState()
@@ -94,8 +96,10 @@ fun ActiveChannelScreen(
     val queuePosition = (floorState as? FloorState.Queued)?.position
     val connecting = floorState is FloorState.Requesting
     val offline = connection == ConnectionState.OFFLINE
+    // Someone else holds the floor and this device is idle: the channel is busy.
+    val remoteSpeaking = !isSpeaking && remoteSpeaker != null
 
-    Column(Modifier.fillMaxSize()) {
+    com.securetalk.core.design.StScreen {
         // ---- header -------------------------------------------------------------
         StTopBar(
             title = channelName,
@@ -143,26 +147,28 @@ fun ActiveChannelScreen(
             val holderLabel = when (val fs = floorState) {
                 is FloorState.Speaking ->
                     if (fs.isMine) "شما در حال صحبت هستید" else "در حال صحبت · ${holderName(members, fs.holderDeviceId)}"
-                is FloorState.Queued -> "در صف صحبت (نوبت ${fs.position})"
+                is FloorState.Queued -> "در صف صحبت (نوبت ${fs.position.faNum()})"
                 is FloorState.Requesting -> "درخواست کف صحبت..."
                 is FloorState.Denied -> "رد شد · ${fs.reason}"
-                FloorState.Idle -> "کف صحبت آزاد است"
+                FloorState.Idle -> remoteSpeaker
+                    ?.let { "در حال صحبت · ${holderName(members, it)} — صبر کنید تا کف آزاد شود" }
+                    ?: "کف صحبت آزاد است"
             }
             Text(
                 holderLabel,
                 style = MaterialTheme.typography.labelLarge,
                 color = when {
                     isSpeaking -> t.txRed
-                    isQueueing -> t.amber
+                    isQueueing || remoteSpeaking -> t.amber
                     connecting -> t.teal
                     else -> t.greyText
                 },
             )
             Spacer(Modifier.height(10.dp))
-            val currentHolder = (floorState as? FloorState.Speaking)?.holderDeviceId
+            val currentHolder = (floorState as? FloorState.Speaking)?.holderDeviceId ?: remoteSpeaker
             StAvatar(
                 name = if (isSpeaking) "من" else currentHolder?.let { holderName(members, it) } ?: "—",
-                speaking = isSpeaking,
+                speaking = isSpeaking || remoteSpeaking,
                 size = 56.dp,
             )
         }
@@ -173,8 +179,9 @@ fun ActiveChannelScreen(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(members, key = { it.deviceId.value }) { member ->
-                val speakingNow = floorState is FloorState.Speaking &&
-                    (floorState as FloorState.Speaking).holderDeviceId == member.deviceId
+                val speakingNow = (floorState is FloorState.Speaking &&
+                    (floorState as FloorState.Speaking).holderDeviceId == member.deviceId) ||
+                    remoteSpeaker == member.deviceId
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     StAvatar(member.displayName, speaking = speakingNow, size = 42.dp)
                     Spacer(Modifier.height(4.dp))
@@ -261,7 +268,6 @@ fun ActiveChannelScreen(
         }
     }
 }
-
 private fun holderName(members: List<com.securetalk.core.common.model.Member>, holder: com.securetalk.core.common.model.DeviceId): String =
     members.firstOrNull { it.deviceId == holder }?.displayName ?: holder.value.take(8)
 
@@ -269,6 +275,7 @@ private fun holderName(members: List<com.securetalk.core.common.model.Member>, h
 fun ChannelSettingsScreen(
     channelId: String,
     onInvite: (String) -> Unit,
+    onBack: (() -> Unit)? = null,
     viewModel: ChannelViewModel = hiltViewModel(),
 ) {
     val members by viewModel.members.collectAsState()
@@ -278,19 +285,25 @@ fun ChannelSettingsScreen(
 
     LaunchedEffect(channelId) { viewModel.openChannel(channelId) }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        StTopBar(title = "اطلاعات کانال", onBack = null)
-        StCard(Modifier.padding(horizontal = 16.dp)) {
-            Text("کانال", style = MaterialTheme.typography.labelLarge, color = t.greyText)
-            Text(channelId, style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(8.dp))
-            Text("${members.size} عضو — حداکثر ۲۰ عضو در هر کانال", style = MaterialTheme.typography.bodyMedium)
-        }
+    // onBack was null: the user could not return from this screen at all and had
+    // to kill the app. It now wires to the navigation stack.
+    com.securetalk.core.design.StScreen {
+        StTopBar(title = "اطلاعات کانال", onBack = onBack)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            StCard(Modifier.padding(horizontal = 16.dp)) {
+                Text("کانال", style = MaterialTheme.typography.labelLarge, color = t.greyText)
+                Text(channelId, style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "${members.size.faNum()} عضو — حداکثر ۲۰ عضو در هر کانال",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
         StButton("دعوت اعضا", { onInvite(channelId) }, Modifier.padding(horizontal = 16.dp))
         if (activeChannel?.isOwner == true) {
             StCard(Modifier.padding(horizontal = 16.dp), accent = if (channelEnabled) t.emerald else t.amber) {
@@ -315,6 +328,7 @@ fun ChannelSettingsScreen(
                     "به‌صورت جفتی-رمزنگاری‌شده دوباره پخش می‌کنند. تغییر اعضا باید چرخش را فعال کند.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+        }
         }
     }
 }
