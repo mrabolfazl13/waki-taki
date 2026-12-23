@@ -106,6 +106,17 @@ class MediaCodecAudioCodec(
     private val bufferInfo = MediaCodec.BufferInfo()
     private val outBufferInfo = MediaCodec.BufferInfo()
 
+    private companion object {
+        /** How long to wait for an input buffer before giving up on a frame. */
+        const val INPUT_TIMEOUT_US = 10_000L
+
+        /** Per-poll wait while draining output; the loop is bounded by OUTPUT_TIMEOUT_NS. */
+        const val POLL_TIMEOUT_US = 1_000L
+
+        /** Total time budget for one encode/decode round trip (well under one 20 ms frame). */
+        const val OUTPUT_TIMEOUT_NS = 15_000_000L
+    }
+
     override fun start() {
         release()
         startEncoder()
@@ -137,7 +148,7 @@ class MediaCodecAudioCodec(
             pcmBytes[2 * i + 1] = (v shr 8).toByte()
         }
 
-        val inIndex = enc.dequeueInputBuffer(10_000)
+        val inIndex = enc.dequeueInputBuffer(INPUT_TIMEOUT_US)
         if (inIndex < 0) return ByteArray(0)
         val inBuf = enc.getInputBuffer(inIndex) ?: return ByteArray(0)
         inBuf.clear()
@@ -145,27 +156,40 @@ class MediaCodecAudioCodec(
         inBuf.put(pcmBytes, 0, toCopy)
         enc.queueInputBuffer(inIndex, 0, toCopy, 0, 0)
 
-        val outIndex = enc.dequeueOutputBuffer(bufferInfo, 10_000)
-        return when {
-            outIndex >= 0 -> {
+        // MediaCodec is asynchronous: the packet is usually NOT ready on the first
+        // dequeue. The old single 10 ms attempt returned empty for most frames on
+        // slower devices (and for INFO_OUTPUT_FORMAT_CHANGED), so the capture side
+        // threw away a large share of the audio. Poll until the deadline instead,
+        // and skip codec-config buffers — feeding those to a decoder produces
+        // nothing and used to be counted as an audio packet.
+        val deadline = System.nanoTime() + OUTPUT_TIMEOUT_NS
+        while (true) {
+            val outIndex = enc.dequeueOutputBuffer(bufferInfo, POLL_TIMEOUT_US)
+            if (outIndex >= 0) {
+                val size = bufferInfo.size
+                val isConfig = (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                 val buf = enc.getOutputBuffer(outIndex)
-                val out = if (buf == null) ByteArray(0) else {
+                val out = if (buf == null || size <= 0 || isConfig) {
+                    ByteArray(0)
+                } else {
                     buf.position(bufferInfo.offset)
-                    buf.limit(bufferInfo.offset + bufferInfo.size)
-                    ByteArray(bufferInfo.size).also { buf.get(it) }
+                    buf.limit(bufferInfo.offset + size)
+                    ByteArray(size).also { buf.get(it) }
                 }
                 enc.releaseOutputBuffer(outIndex, false)
-                out
+                if (out.isNotEmpty()) return out
+                if (System.nanoTime() >= deadline) return ByteArray(0)
+            } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (System.nanoTime() >= deadline) return ByteArray(0)
+            } else if (System.nanoTime() >= deadline) {
+                return ByteArray(0)
             }
-            outIndex == MediaCodec.INFO_TRY_AGAIN_LATER || outIndex == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> ByteArray(0)
-            outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> ByteArray(0)
-            else -> ByteArray(0)
         }
     }
 
     override fun decode(encoded: ByteArray): ShortArray {
         val dec = decoder ?: throw IllegalStateException("decoder not started")
-        val inIndex = dec.dequeueInputBuffer(10_000)
+        val inIndex = dec.dequeueInputBuffer(INPUT_TIMEOUT_US)
         if (inIndex < 0) return ShortArray(0)
         val inBuf = dec.getInputBuffer(inIndex) ?: return ShortArray(0)
         inBuf.clear()
@@ -173,15 +197,32 @@ class MediaCodecAudioCodec(
         inBuf.put(encoded, 0, toCopy)
         dec.queueInputBuffer(inIndex, 0, toCopy, 0, 0)
 
-        val outIndex = dec.dequeueOutputBuffer(outBufferInfo, 10_000)
-        if (outIndex < 0) return ShortArray(0)
-        val buf = dec.getOutputBuffer(outIndex) ?: return ShortArray(0)
-        val size = outBufferInfo.size / 2
-        val out = ShortArray(size)
-        buf.position(outBufferInfo.offset)
-        buf.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(out)
-        dec.releaseOutputBuffer(outIndex, false)
-        return out
+        // Same asynchronous caveat as encode(): wait for the PCM instead of
+        // dropping the packet on the first miss.
+        val deadline = System.nanoTime() + OUTPUT_TIMEOUT_NS
+        while (true) {
+            val outIndex = dec.dequeueOutputBuffer(outBufferInfo, POLL_TIMEOUT_US)
+            if (outIndex >= 0) {
+                val size = outBufferInfo.size
+                val buf = dec.getOutputBuffer(outIndex)
+                val out = if (buf == null || size <= 0) {
+                    ShortArray(0)
+                } else {
+                    buf.position(outBufferInfo.offset)
+                    buf.limit(outBufferInfo.offset + size)
+                    val shorts = ShortArray(size / 2)
+                    buf.order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(shorts)
+                    shorts
+                }
+                dec.releaseOutputBuffer(outIndex, false)
+                if (out.isNotEmpty()) return out
+                if (System.nanoTime() >= deadline) return ShortArray(0)
+            } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (System.nanoTime() >= deadline) return ShortArray(0)
+            } else if (System.nanoTime() >= deadline) {
+                return ShortArray(0)
+            }
+        }
     }
 
     override fun flush() {

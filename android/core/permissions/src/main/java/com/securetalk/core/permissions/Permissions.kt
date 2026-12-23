@@ -32,6 +32,15 @@ fun hasPermission(context: Context, permission: String): Boolean =
 /**
  * Compose helper: requests [permissions] in order and reports grant status.
  * Uses only stable ActivityResult APIs (no accompanist).
+ *
+ * Already-granted permissions are skipped. The previous version launched the
+ * request chain on every entry to the screen, unconditionally, and reported a
+ * denial of ANY permission as total failure. On Android 13+ the list contains
+ * POST_NOTIFICATIONS after RECORD_AUDIO, so a user who declined notifications
+ * left `micGranted = false` forever — the PTT button stayed disabled and the
+ * microphone was never even opened ("the mic never loads"). Callers that gate
+ * on the microphone must therefore pass RECORD_AUDIO only; optional
+ * permissions are requested separately.
  */
 @Composable
 fun RequestPermissions(
@@ -39,35 +48,39 @@ fun RequestPermissions(
     onAllGranted: () -> Unit = {},
     onDenied: () -> Unit = {},
 ) {
-    var granted by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val pending = remember(permissions) {
+        permissions.filterNot { hasPermission(context, it) }
+    }
     var index by remember { mutableStateOf(0) }
+    var anyDenied by remember { mutableStateOf(false) }
+    var started by remember { mutableStateOf(false) }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
-        if (isGranted) {
-            if (index + 1 < permissions.size) index += 1 else {
-                granted = true
-                onAllGranted()
-            }
-        } else {
+        if (!isGranted) anyDenied = true
+        val next = index + 1
+        if (next < pending.size) {
+            index = next
+        } else if (anyDenied || !isGranted) {
             onDenied()
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        if (permissions.isEmpty()) {
-            granted = true
+        } else {
             onAllGranted()
         }
     }
 
+    LaunchedEffect(Unit) {
+        if (pending.isEmpty()) {
+            onAllGranted()
+        } else {
+            started = true
+            index = 0
+            launcher.launch(pending[0])
+        }
+    }
+
     LaunchedEffect(index) {
-        val current = permissions.getOrNull(index)
-        when {
-            current == null -> if (!granted) {
-                granted = true
-                onAllGranted()
-            }
-            else -> launcher.launch(current)
+        if (started && index > 0) {
+            pending.getOrNull(index)?.let { launcher.launch(it) }
         }
     }
 }

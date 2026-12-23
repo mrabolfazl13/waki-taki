@@ -82,7 +82,20 @@ fun ActiveChannelScreen(
     val channelEnabled by viewModel.channelEnabled.collectAsState()
     val t = stTokens()
 
-    var micGranted by remember { mutableStateOf(false) }
+    // Seed from the REAL grant state: starting at `false` and waiting for a
+    // callback meant a device that had already granted RECORD_AUDIO still ran the
+    // request chain (and could get stuck if a later, unrelated permission such as
+    // POST_NOTIFICATIONS was declined) — the PTT stayed disabled and the mic was
+    // never opened.
+    val micContext = androidx.compose.ui.platform.LocalContext.current
+    var micGranted by remember {
+        mutableStateOf(
+            com.securetalk.core.permissions.hasPermission(
+                micContext,
+                com.securetalk.core.permissions.StPermissions.RECORD_AUDIO,
+            ),
+        )
+    }
 
     DisposableEffect(channelId) {
         viewModel.openChannel(channelId)
@@ -228,9 +241,16 @@ fun ActiveChannelScreen(
         // AFTER the permission is granted (Android 14 foreground-service rules).
         if (!micGranted) {
             RequestPermissions(
-                permissions = com.securetalk.core.permissions.StPermissions.requiredList,
+                permissions = listOf(com.securetalk.core.permissions.StPermissions.RECORD_AUDIO),
                 onAllGranted = { micGranted = true },
             )
+        }
+        // Notifications are nice-to-have (foreground-service notice); asking for
+        // them separately keeps a decline from gating the microphone.
+        com.securetalk.core.permissions.StPermissions.POST_NOTIFICATIONS?.let { post ->
+            if (!com.securetalk.core.permissions.hasPermission(micContext, post)) {
+                RequestPermissions(permissions = listOf(post), onAllGranted = {})
+            }
         }
         androidx.compose.runtime.LaunchedEffect(micGranted) {
             if (micGranted) onStartPttService()

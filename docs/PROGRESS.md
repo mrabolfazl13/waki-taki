@@ -552,3 +552,20 @@ roster cache, bundle publish, media decrypt).
 with device/app header + dump and opens the share sheet via FileProvider
 (manifest provider + res/xml/file_paths.xml). Buttons on ActiveChannelScreen,
 ChannelSettingsScreen and HomeScreen ("خروجی گزارش عیب‌یابی").
+
+### T-6.A11 - Mic permission gate + MediaCodec polling (v0.1.11)
+
+**Bug 1 (why "the mic never loads"):** `RequestPermissions` re-ran the whole
+`requiredList` chain (RECORD_AUDIO then POST_NOTIFICATIONS) on every entry and
+treated ANY denial as total failure. On Android 13+ declining the notification
+prompt left `micGranted = false` forever -> PTT disabled, `AudioRecord` never
+created. Now already-granted permissions are skipped, the mic gate asks only
+for RECORD_AUDIO, notifications are requested separately, and `micGranted` is
+seeded from the real permission state.
+
+**Bug 2 (codec drops):** `MediaCodecAudioCodec.encode/decode` did a single
+`dequeueOutputBuffer` with a 10 ms timeout and treated
+`INFO_OUTPUT_FORMAT_CHANGED` and `BUFFER_FLAG_CODEC_CONFIG` buffers as audio.
+On real devices this discarded a large share of 20 ms frames. Both directions
+now poll until a real packet/PCM is produced (15 ms budget), skip config
+buffers, and clamp the output buffer limit.
