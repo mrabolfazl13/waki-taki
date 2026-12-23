@@ -1,6 +1,7 @@
 package com.securetalk.app.session
 
 import com.securetalk.app.di.ModeHolder
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.domain.AudioEngine
 import com.securetalk.core.common.domain.ChannelManager
 import com.securetalk.core.common.domain.ConnectionMonitor
@@ -91,6 +92,7 @@ class SessionController @Inject constructor(
             // sender-key distribution had no directory to ask and offline voice
             // stayed silent even though the connection looked healthy.
             localTransport.state.collect { state ->
+                DiagLog.i(TAG, "local transport state=$state")
                 if (state == TransportState.CONNECTED) publishLocalBundle()
             }
         }
@@ -150,6 +152,7 @@ class SessionController @Inject constructor(
     }
 
     fun setActiveChannelForPlayback(channelId: String?) {
+        DiagLog.i(TAG, "setActiveChannelForPlayback -> ${channelId ?: "null"}")
         val previous = activeChannel.getAndSet(channelId?.let(::ChannelId))
         if (previous == null && channelId != null) {
             scope.launch { audioEngine.startPlayback(ChannelId(channelId)) }
@@ -167,6 +170,7 @@ class SessionController @Inject constructor(
 
     /** A successful WS join is the point at which playback and key pull begin. */
     private fun onJoined(event: WsEvent.Joined) {
+        DiagLog.i(TAG, "JOINED channel=${event.channelId.value} present=${event.present.map { it.deviceId.value.take(8) }}")
         setActiveChannelForPlayback(event.channelId.value)
         publishLocalBundle()
         cacheRosterPeers(event.channelId.value, event.present)
@@ -199,6 +203,7 @@ class SessionController @Inject constructor(
         if (!modeHolder.useLocal) return
         val ids = present.map { it.deviceId.value }.filter { it.isNotBlank() }
         if (ids.isEmpty()) return
+        DiagLog.i(TAG, "roster cache channel=$channelId devices=${ids.map { it.take(8) }}")
         scope.launch {
             runCatching {
                 localChannels.cachePeers(channelId, ids.map { com.securetalk.core.common.model.DeviceId(it) })
@@ -215,21 +220,37 @@ class SessionController @Inject constructor(
         scope.launch {
             runCatching {
                 val bundle = identity.publicBundle()
-                localTransport.send(
+                val sent = localTransport.send(
                     com.securetalk.core.common.protocol.WsCommand.BundlePublish(
                         bundle.deviceId,
                         bundle,
                     ),
                 )
-            }
+                if (sent.isSuccess) {
+                    DiagLog.i(TAG, "bundle published for device ${bundle.deviceId.value.take(8)}")
+                } else {
+                    DiagLog.e(TAG, "bundle publish FAILED: ${sent.exceptionOrNull()?.message}")
+                }
+            }.onFailure { DiagLog.e(TAG, "bundle publish crashed", it) }
         }
     }
 
     private fun onMedia(event: WsEvent.MediaReceived) {
-        val channelId = activeChannel.get() ?: return
+        val channelId = activeChannel.get()
+        if (channelId == null) {
+            if (DiagLog.shouldLog("sess_media_nochan", first = 3, every = 100)) {
+                DiagLog.w(TAG, "media RECEIVED but no active channel — dropped (seq=${event.packet.sequence})")
+            }
+            return
+        }
         scope.launch {
             groupKeyManager.decryptMedia(channelId, event.packet)
-                .onSuccess { decoded -> audioEngine.submitEncoded(channelId, decoded) }
+                .onSuccess { decoded ->
+                    if (DiagLog.shouldLog("sess_media_ok", first = 3, every = 100)) {
+                        DiagLog.i(TAG, "media DECRYPTED seq=${event.packet.sequence} -> ${decoded.size}B, submitting to playback")
+                    }
+                    audioEngine.submitEncoded(channelId, decoded)
+                }
                 .onFailure {
                     // stale epoch / replay / revoked sender: drop silently (§3.3)
                 }
@@ -270,6 +291,8 @@ class SessionController @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "Session"
+
         // avoid importing ConnectionState name collision confusion
         val ConnectionState_LOCAL_AVAILABLE = com.securetalk.core.common.model.ConnectionState.LOCAL_AVAILABLE
     }

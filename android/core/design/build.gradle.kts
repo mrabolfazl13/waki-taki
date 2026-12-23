@@ -33,4 +33,6 @@ dependencies {
     api(libs.compose.ui.tooling.preview)
     debugApi(libs.compose.ui.tooling)
     implementation(libs.kotlinx.coroutines.core)
+    implementation(project(":core:common"))
+    implementation(libs.androidx.core.ktx)
 }

@@ -2,6 +2,7 @@ package com.securetalk.feature.channel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.domain.AudioEngine
 import com.securetalk.core.common.domain.ChannelManager
 import com.securetalk.core.common.domain.ConnectionMonitor
@@ -76,6 +77,7 @@ class ChannelViewModel @Inject constructor(
 
     fun openChannel(channelId: String) {
         val id = ChannelId(channelId)
+        DiagLog.i("UI", "openChannel $channelId")
         _activeChannelId.value = id
         ptt.setActiveChannel(id)
         viewModelScope.launch {
@@ -116,19 +118,24 @@ class ChannelViewModel @Inject constructor(
     /** PTT press: permission must be granted by the UI before calling. */
     fun onPttDown(micGranted: Boolean) {
         if (!micGranted) {
+            DiagLog.w("UI", "PTT press BLOCKED: RECORD_AUDIO permission not granted")
             _lastError.value = "دسترسی میکروفون داده نشده است."
             return
         }
         if (connectionMonitor.state.value == ConnectionState.OFFLINE) {
+            DiagLog.w("UI", "PTT press BLOCKED: connection state OFFLINE")
             _lastError.value = "اتصال به سرور قطع است؛ شبکه را بررسی کنید."
             return
         }
         if (!channelEnabled.value) {
+            DiagLog.w("UI", "PTT press BLOCKED: channel disabled")
             _lastError.value = "کانال خاموش است؛ تا زمانی که سازنده آن را روشن کند، صحبت ممکن نیست."
             return
         }
+        DiagLog.i("UI", "PTT press (mic granted, connection=${connectionMonitor.state.value})")
         viewModelScope.launch {
             ptt.press().onFailure { error ->
+                DiagLog.e("UI", "PTT press FAILED", error)
                 _lastError.value = when (error) {
                     is FloorDeniedException -> "کف صحبت رد شد: ${error.reason}"
                     is FloorTimeoutException -> "پاسخی از سرور نیامد؛ دوباره تلاش کنید."

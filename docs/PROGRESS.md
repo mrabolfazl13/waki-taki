@@ -527,3 +527,28 @@ online or offline. Found by the new real-primitives round-trip test.
 
 **Test**: `PairwiseSessionRoundTripTest` — real BouncyCastle X3DH both ways,
 multi-message stability. versionCode 10.
+
+### T-6.A10 - Full audio-chain diagnostics + roster broadcast fix (v0.1.10)
+
+**Real bug found while instrumenting:** `LocalHostServer.acceptJoin` sent `joined`
+to the newcomer and broadcast `member_joined`, but never broadcast
+`presence.roster`. Existing members (the host) therefore never learned the
+guest's device id -> their sender-key distribution list stayed empty ->
+host-to-guest audio stayed silent. `acceptJoin` now calls `publishRoster`;
+regression test `joining member triggers a roster broadcast carrying every device id`.
+
+**Diagnostics (`DiagLog`, core:common):** bounded in-memory ring buffer with
+rate limiting (`shouldLog`) for 50 fps media paths, instrumented in
+AndroidAudioEngine (AudioRecord/AudioTrack state, mic RMS/peak, encode/decode
+failures, underflow), DefaultPushToTalkController (press/floor/keys/capture/tx
+counts), SenderKeyManager (distribution per peer, envelope accept/reject,
+decrypt failure reasons), SecureSessionManagerImpl/X3dh, LocalPreKeyBundleDirectory,
+EnvelopeTransportImpl, BaseWsTransport (open/close/failure, decode drops,
+sendMedia errors), LocalHostServer (join/approve/roster, keys.envelope relay,
+bundle publish/request, media relay/drop reasons), SessionController (JOINED,
+roster cache, bundle publish, media decrypt).
+
+**Export:** `DiagExport` (core:design) writes `cacheDir/diag/wakitaki-diag-*.txt`
+with device/app header + dump and opens the share sheet via FileProvider
+(manifest provider + res/xml/file_paths.xml). Buttons on ActiveChannelScreen,
+ChannelSettingsScreen and HomeScreen ("خروجی گزارش عیب‌یابی").

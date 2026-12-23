@@ -1,6 +1,22 @@
 # WakiTaki — CHANGELOG
 
-**نسخهٔ فعلی: `0.1.9` (2026-12-23)**
+**نسخهٔ فعلی: `0.1.10` (2026-12-23)**
+
+## [0.1.10] — 2026-12-23
+
+**عیب‌یابی کامل زنجیرهٔ صدا + رفع باگ broadcast رستر:**
+
+- **باگ `acceptJoin` در `LocalHostServer`**: هنگام تأیید/ورود عضو جدید فقط `joined` به خود عضو فرستاده می‌شد و `presence.roster` برای بقیه broadcast نمی‌شد؛ میزبان هرگز شناسهٔ دستگاه مهمان را یاد نمی‌گرفت، فهرست توزیع کلیدش خالی می‌ماند و صدای میزبان به مهمان نمی‌رسید. حالا `publishRoster` در `acceptJoin` هم اجرا می‌شود (تست رگرسیون جدید در `LocalHostServerRelayTest`).
+- **لاگ تشخیصی کامل (`DiagLog` در `core:common`)**: ثبت checkpoint در همهٔ لایه‌ها —
+  - `Audio`: وضعیت AudioRecord/AudioTrack، session، RMS و peak پنجره‌های میکروفون (اثبات کارکرد واقعی میکروفون)، اندازهٔ فریم‌های کدشده، خطاهای encode/decode، underflow پخش.
+  - `PTT`: فشار، ارسال floor.request، grant/deny/timeout، نتیجهٔ ensureSenderKey و startCapture، شمارش فریم‌های ارسالی و خطای رمزگذاری.
+  - `Keys`/`X3DH`/`Bundle`: فهرست اعضای توزیع، نتیجهٔ ensureSession/encryptForPeer به تفکیک همتا، پذیرش/رد پاکت کلید، نتیجهٔ رمزگشایی مدیا (با دلیل).
+  - `Host`: ورود/تأیید عضو، broadcast رستر، رلهٔ keys.envelope (فرستنده→گیرنده)، انتشار/درخواست باندل، رله یا رد رسانه (با دلیل).
+  - `WS`/`Session`: چرخهٔ اتصال، فریم‌های ردشده در decode، JOINED، کش رستر، انتشار باندل، رمزگشایی موفق/ناموفق مدیا.
+- **خروجی گزارش**: دکمهٔ «خروجی گزارش عیب‌یابی» در صفحهٔ کانال فعال، صفحهٔ اطلاعات کانال و خانه؛ فایل `cacheDir/diag/wakitaki-diag-*.txt` را می‌سازد و از طریق اشتراک‌گذاری سیستم می‌فرستد (FileProvider).
+- `BaseWsTransport.sendMedia` خطای encode/socket را بی‌صدا نمی‌اندازد.
+
+بیلد: `versionCode 11`. تست‌ها: `:core:network` ۱۴/۱۴ (تست جدید رستر)، `:core:security` ۱۲/۱۲، `:core:common` ۱۵/۱۵.
 
 ## [0.1.9] — 2026-12-23
 

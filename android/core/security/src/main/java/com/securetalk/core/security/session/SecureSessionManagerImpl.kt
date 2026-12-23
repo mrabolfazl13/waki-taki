@@ -1,5 +1,6 @@
 package com.securetalk.core.security.session
 
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.domain.SecureSessionManager
 import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.PreKeyBundleData
@@ -44,13 +45,20 @@ class SecureSessionManagerImpl(
     override suspend fun ensureSession(peer: DeviceId, remoteBundle: PreKeyBundleData?): Result<Unit> {
         if (sessions.containsKey(peer.value)) return Result.success(Unit)
         val bundle = remoteBundle ?: bundleDirectory.bundleFor(peer).getOrNull()
-            ?: return Result.failure(IllegalStateException("No prekey bundle for $peer"))
+        if (bundle == null) {
+            DiagLog.e(TAG, "ensureSession: NO prekey bundle for ${peer.value.take(8)}")
+            return Result.failure(IllegalStateException("No prekey bundle for $peer"))
+        }
 
         // §3.1/§3.2: authenticate the signed prekey with the peer's Ed25519
         // identity key BEFORE deriving any DH material. Fail closed.
         val verifyKey = bundle.identityEd25519Pub
-            ?: return Result.failure(IllegalStateException("Missing Ed25519 identity key for $peer"))
+        if (verifyKey == null) {
+            DiagLog.e(TAG, "ensureSession: bundle for ${peer.value.take(8)} has no Ed25519 key")
+            return Result.failure(IllegalStateException("Missing Ed25519 identity key for $peer"))
+        }
         if (!identityManager.verifyPrekeySignature(bundle, verifyKey)) {
+            DiagLog.e(TAG, "ensureSession: INVALID prekey signature for ${peer.value.take(8)}")
             return Result.failure(SecurityException("Invalid prekey signature for $peer"))
         }
 
@@ -65,6 +73,7 @@ class SecureSessionManagerImpl(
         ratchet.initializeSend(peer.value, sk)
         ratchet.initializeRecv(peer.value, sk) // same SK on both chains; counters separate directions
         sessions[peer.value] = SessionState(peer, ratchet, envelope.headerBytes)
+        DiagLog.i(TAG, "ensureSession: initiated with ${peer.value.take(8)} (header=${envelope.headerBytes.size}B)")
         return Result.success(Unit)
     }
 
@@ -82,6 +91,7 @@ class SecureSessionManagerImpl(
             val out = (header ?: ByteArray(0)) + seqBytes + body
             Result.success(out)
         } catch (e: Exception) {
+            DiagLog.e(TAG, "encryptForPeer FAILED for=${peer.value.take(8)}", e)
             Result.failure(e)
         }
     }
@@ -99,8 +109,8 @@ class SecureSessionManagerImpl(
         }
         val session = state
             ?: return Result.failure(IllegalStateException("No session for $peer"))
+        var offset = 0
         return try {
-            var offset = 0
             if (ciphertext.size >= 1 + 32 + 32 + 8 + 8 && ciphertext[0] == X3dhLite.VERSION) {
                 // Incoming X3DH header: recompute the shared secret and reset the recv chain.
                 offset = 1 + 32 + 32 + 8 // 73
@@ -125,6 +135,7 @@ class SecureSessionManagerImpl(
                 // reverse direction never delivered a single key and one side of
                 // the conversation stayed permanently silent.
                 session.ratchet.initializeSend(peer.value, sk)
+                DiagLog.i(TAG, "decryptFromPeer: responder session built from X3DH header of ${peer.value.take(8)}")
             }
             val seq = ByteBuffer.wrap(ciphertext, offset, 8).long
             val mk = session.ratchet.messageKeyFor(peer.value, seq)
@@ -133,6 +144,7 @@ class SecureSessionManagerImpl(
             val body = ciphertext.copyOfRange(offset + 8, ciphertext.size)
             Result.success(engine.aesGcmDecrypt(mk, nonce, body, aad))
         } catch (e: Exception) {
+            DiagLog.e(TAG, "decryptFromPeer FAILED from=${peer.value.take(8)} offset=$offset ct=${ciphertext.size}", e)
             Result.failure(e)
         }
     }
@@ -146,5 +158,9 @@ class SecureSessionManagerImpl(
 
     override suspend fun resetAll() {
         sessions.keys.toList().forEach { resetSession(DeviceId(it)) }
+    }
+
+    private companion object {
+        const val TAG = "X3DH"
     }
 }

@@ -1,5 +1,6 @@
 package com.securetalk.core.network.impl
 
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.PreKeyBundleData
 import com.securetalk.core.common.domain.CommunicationTransport
@@ -29,11 +30,13 @@ class LocalPreKeyBundleDirectory(
 
     override suspend fun bundleFor(deviceId: DeviceId): Result<PreKeyBundleData?> {
         if (transport.state.value != com.securetalk.core.common.model.TransportState.CONNECTED) {
+            DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: local transport not connected")
             return Result.failure(IllegalStateException("Local transport not connected"))
         }
         val requestId = UUID.randomUUID().toString()
         val sent = transport.send(WsCommand.BundleRequest(requestId, deviceId))
         if (sent.isFailure) {
+            DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: request send failed")
             return Result.failure(IllegalStateException("Bundle request failed: ${sent.exceptionOrNull()?.message}"))
         }
         val offer = withTimeoutOrNull(OFFER_TIMEOUT_MS) {
@@ -41,14 +44,20 @@ class LocalPreKeyBundleDirectory(
                 event is WsEvent.BundleOffer && event.requestId == requestId
             }
         } as? WsEvent.BundleOffer
-            ?: return Result.failure(IllegalStateException("No bundle offer for $deviceId within ${OFFER_TIMEOUT_MS} ms"))
+        if (offer == null) {
+            DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: TIMEOUT after ${OFFER_TIMEOUT_MS}ms")
+            return Result.failure(IllegalStateException("No bundle offer for $deviceId within ${OFFER_TIMEOUT_MS} ms"))
+        }
         if (!offer.found || offer.bundle == null) {
+            DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: host says NOT PUBLISHED")
             return Result.failure(IllegalStateException("Peer $deviceId has not published a prekey bundle"))
         }
+        DiagLog.i(TAG, "bundleFor ${deviceId.value.take(8)}: OK")
         return Result.success(offer.bundle)
     }
 
     private companion object {
+        const val TAG = "Bundle"
         const val OFFER_TIMEOUT_MS = 4_000L
     }
 }

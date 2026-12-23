@@ -1,5 +1,6 @@
 package com.securetalk.core.common.domain
 
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.FloorState
@@ -98,7 +99,11 @@ class DefaultPushToTalkController(
 
     override suspend fun press(): Result<Unit> {
         val channelId = activeChannelId
-            ?: return Result.failure(IllegalStateException("No active channel"))
+        if (channelId == null) {
+            DiagLog.e(TAG, "press: no active channel")
+            return Result.failure(IllegalStateException("No active channel"))
+        }
+        DiagLog.i(TAG, "press: channel=${channelId.value} floorState=${_floorState.value}")
         when (val current = _floorState.value) {
             is FloorState.Speaking -> if (current.isMine) return Result.success(Unit)
             is FloorState.Requesting, is FloorState.Queued -> return Result.success(Unit)
@@ -110,6 +115,7 @@ class DefaultPushToTalkController(
         _floorState.value = FloorState.Requesting(channelId, System.currentTimeMillis())
 
         val sendOk = sendFloorRequestOrRecover(channelId)
+        DiagLog.i(TAG, "press: floor.request sent=$sendOk (gen=$generation)")
         if (!sendOk) {
             _floorState.value = FloorState.Denied(channelId, "Transport unavailable")
             return Result.failure(IllegalStateException("Transport unavailable"))
@@ -131,8 +137,10 @@ class DefaultPushToTalkController(
 
         return when (outcome) {
             is WsEvent.FloorGranted -> {
+                DiagLog.i(TAG, "press: floor.granted lease=${outcome.leaseExpiresMs} holder=${outcome.holder}")
                 if (pressGeneration != generation) {
                     // stale grant (user released again meanwhile)
+                    DiagLog.w(TAG, "press: stale grant (gen=$generation now=$pressGeneration) -> release")
                     transport.send(WsCommand.FloorRelease(channelId))
                     Result.failure(IllegalStateException("Stale grant"))
                 } else {
@@ -141,6 +149,7 @@ class DefaultPushToTalkController(
                 }
             }
             is WsEvent.FloorDenied -> {
+                DiagLog.w(TAG, "press: floor.denied reason=${outcome.reason} queue=${outcome.queuePosition}")
                 _floorState.value = if (outcome.queuePosition != null) {
                     FloorState.Queued(channelId, outcome.queuePosition)
                 } else {
@@ -149,6 +158,7 @@ class DefaultPushToTalkController(
                 Result.failure(FloorDeniedException(outcome.reason, outcome.queuePosition))
             }
             null -> {
+                DiagLog.w(TAG, "press: floor request TIMEOUT (${requestTimeoutMs}ms)")
                 _floorState.value = FloorState.Denied(channelId, "Request timeout")
                 Result.failure(FloorTimeoutException())
             }
@@ -182,16 +192,20 @@ class DefaultPushToTalkController(
     private suspend fun startTransmitting(channelId: ChannelId, leaseExpiresMs: Long) {
         val membersResult = groupKeyManager.ensureSenderKey(channelId, emptyList())
         membersResult.onFailure {
+            DiagLog.e(TAG, "startTransmitting: ensureSenderKey FAILED", it)
             _floorState.value = FloorState.Denied(channelId, "Sender key unavailable: ${it.message}")
             transport.send(WsCommand.FloorRelease(channelId))
             return
         }
+        DiagLog.i(TAG, "startTransmitting: sender key ready, starting capture")
 
         captureResult().onFailure {
+            DiagLog.e(TAG, "startTransmitting: startCapture FAILED", it)
             _floorState.value = FloorState.Denied(channelId, "Microphone unavailable: ${it.message}")
             transport.send(WsCommand.FloorRelease(channelId))
             return
         }
+        DiagLog.i(TAG, "startTransmitting: capture started")
 
         _floorState.value = FloorState.Speaking(
             channelId,
@@ -204,13 +218,28 @@ class DefaultPushToTalkController(
         scheduleLeaseExpiry(channelId, leaseExpiresMs)
 
         captureJob = controllerScope.launch {
+            var framesSeen = 0
+            var framesSent = 0
             audioEngine.captureFrames.collect { frame ->
                 // The engine hands over Opus/AAC packets, so they go straight into
                 // the AEAD. Wrapping raw PCM here is what made receivers silent.
                 if (frame.isEmpty) return@collect
+                framesSeen++
+                if (framesSeen <= 3) DiagLog.i(TAG, "tx frame #$framesSeen bytes=${frame.payload.size}")
                 val encrypted = groupKeyManager.encryptMedia(channelId, frame.payload)
-                encrypted.onSuccess { transport.sendMedia(it) }
+                encrypted.onSuccess {
+                    transport.sendMedia(it)
+                    framesSent++
+                    if (framesSent <= 3 || framesSent % 50 == 0) {
+                        DiagLog.i(TAG, "tx sent packet #$framesSent epoch=${it.epoch} seq=${it.sequence} ct=${it.payload.size}")
+                    }
+                }.onFailure { error ->
+                    if (DiagLog.shouldLog("ptt_enc_fail", first = 3, every = 50)) {
+                        DiagLog.e(TAG, "tx encryptMedia FAILED (frame #$framesSeen)", error)
+                    }
+                }
             }
+            DiagLog.i(TAG, "tx collector ended: framesSeen=$framesSeen framesSent=$framesSent")
         }
     }
 
@@ -232,6 +261,7 @@ class DefaultPushToTalkController(
 
     private suspend fun releaseInternal() {
         val channelId = activeChannelId ?: return
+        DiagLog.i(TAG, "release: channel=${channelId.value} transmitting=${_transmitting.value}")
         pressGeneration++
         captureJob?.cancel()
         captureJob = null
@@ -251,6 +281,10 @@ class DefaultPushToTalkController(
         eventScope.cancel()
         _transmitting.value = false
         _floorState.value = FloorState.Idle
+    }
+
+    private companion object {
+        const val TAG = "PTT"
     }
 }
 

@@ -237,6 +237,16 @@ fun HomeScreen(
             StButton("حالت آفلاین", onGoLocalNetwork, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
             StButton("تنظیمات", onGoSettings, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
         }
+        val diagContext = androidx.compose.ui.platform.LocalContext.current
+        StButton(
+            "خروجی گزارش عیب‌یابی",
+            { com.securetalk.core.design.DiagExport.share(diagContext) },
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            style = StButtonStyle.Ghost,
+            compact = true,
+        )
         Spacer(Modifier.height(12.dp))
     }
 }

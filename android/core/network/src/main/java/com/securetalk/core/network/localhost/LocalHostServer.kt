@@ -1,5 +1,6 @@
 package com.securetalk.core.network.localhost
 
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.model.LocalHostInfo
 import com.securetalk.core.common.model.MediaPacketCodec
 import io.ktor.server.application.Application
@@ -306,6 +307,7 @@ class LocalHostServer(
                     )
                     _pendingJoins.value = (_pendingJoins.value.filterNot { it.deviceId == senderId } + request)
                     sendTo(senderId, """{"type":"join.pending","data":{"request_id":"$requestId"}}""")
+                    DiagLog.i(TAG, "join pending: device=${senderId.take(8)} channel=$channelId request=$requestId (waiting for host approval)")
                 }
             }
 
@@ -327,10 +329,12 @@ class LocalHostServer(
                 }
                 val result = floor.request(channelId, senderId)
                 if (result.granted) {
+                    DiagLog.i(TAG, "floor GRANTED to ${senderId.take(8)} on $channelId")
                     val state = floor.state(channelId)
                     broadcastAll(grantedJson(channelId, senderId, state.leaseExpiresMs))
                     broadcastAll(floorEventJson(channelId, "speaking", senderId))
                 } else {
+                    DiagLog.i(TAG, "floor DENIED to ${senderId.take(8)} on $channelId reason=${result.reason} queue=${result.queuePosition}")
                     sendTo(
                         senderId,
                         """{"type":"floor.denied","data":{"channel_id":"$channelId","reason":"${result.reason}","holder_device_id":"${floor.state(channelId).holder}","queue_position":${result.queuePosition ?: -1}}}""",
@@ -376,10 +380,16 @@ class LocalHostServer(
                 // was dropped as malformed, no group key ever arrived, and media
                 // stayed undecryptable ("connected but no audio" offline).
                 val recipient = str("recipient_device_id")
-                if (recipient.isBlank() || recipient == senderId) return
+                if (recipient.isBlank() || recipient == senderId) {
+                    DiagLog.w(TAG, "keys.envelope DROPPED: bad recipient='$recipient' sender=${senderId.take(8)}")
+                    return
+                }
                 val channelId = str("channel_id")
                 // Only an approved member may hand keys to another member.
-                if (channelId.isNotBlank() && !hasJoined(senderId, channelId)) return
+                if (channelId.isNotBlank() && !hasJoined(senderId, channelId)) {
+                    DiagLog.w(TAG, "keys.envelope DROPPED: sender ${senderId.take(8)} not joined to $channelId")
+                    return
+                }
                 val stamped = buildJsonObject {
                     put("type", "keys.envelope")
                     put("data", buildJsonObject {
@@ -390,7 +400,13 @@ class LocalHostServer(
                         put("envelope", str("envelope"))
                     })
                 }.toString()
+                val targetOnline = sessions.containsKey(recipient)
                 sendTo(recipient, stamped)
+                DiagLog.i(
+                    TAG,
+                    "keys.envelope relayed ${senderId.take(8)} -> ${recipient.take(8)} channel=$channelId " +
+                        "targetOnline=$targetOnline envBytes=${str("envelope").length}",
+                )
             }
 
             "keys.bundle.publish" -> {
@@ -400,6 +416,9 @@ class LocalHostServer(
                 val bundle = data["bundle"] as? JsonObject
                 if (bundle != null) {
                     deviceBundles[senderId] = bundle
+                    DiagLog.i(TAG, "bundle published by ${senderId.take(8)} (total stored=${deviceBundles.size})")
+                } else {
+                    DiagLog.w(TAG, "keys.bundle.publish WITHOUT bundle from ${senderId.take(8)}")
                 }
             }
 
@@ -408,6 +427,7 @@ class LocalHostServer(
                 val requestId = str("request_id")
                 if (target.isBlank() || requestId.isBlank()) return
                 val found = deviceBundles[target]
+                DiagLog.i(TAG, "bundle request ${senderId.take(8)} -> ${target.take(8)} found=${found != null}")
                 val offer = buildJsonObject {
                     put("type", "keys.bundle.offer")
                     put("data", buildJsonObject {
@@ -465,12 +485,18 @@ class LocalHostServer(
     private fun acceptJoin(deviceId: String, channelId: String) {
         deviceChannels.computeIfAbsent(deviceId) { ConcurrentHashMap.newKeySet() }.add(channelId)
         val session = sessions[deviceId]
+        DiagLog.i(TAG, "acceptJoin device=${deviceId.take(8)} channel=$channelId")
         scope.launch {
             session?.send(Frame.Text(joinedJson(channelId, deviceId)))
             // Everyone already in the channel must learn about the newcomer, and the
             // newcomer receives the roster above. Without this the room looks empty
             // and multi-user PTT silently degrades to a two-party call.
             broadcastToChannel(channelId, memberJoinedEventJson(channelId, deviceId))
+            // Broadcast the FULL roster (device ids included): existing members —
+            // the host in particular — need it as their sender-key distribution
+            // target list. Without this push the host never learned about the
+            // guest, built zero envelopes on press, and the guest stayed silent.
+            publishRoster(channelId)
         }
     }
 
@@ -496,7 +522,9 @@ class LocalHostServer(
     /** Broadcast the current roster to everyone in [channelId], host included. */
     private fun publishRoster(channelId: String) {
         scope.launch {
-            broadcastToChannel(channelId, rosterJson(channelId, rosterFor(channelId)))
+            val roster = rosterFor(channelId)
+            DiagLog.i(TAG, "publishRoster channel=$channelId members=${roster.map { it.deviceId.take(8) }}")
+            broadcastToChannel(channelId, rosterJson(channelId, roster))
         }
     }
 
@@ -574,6 +602,7 @@ class LocalHostServer(
         val request = _pendingJoins.value.firstOrNull { it.requestId == requestId }
             ?: return Result.failure(IllegalArgumentException("درخواست یافت نشد"))
         _pendingJoins.value = _pendingJoins.value.filterNot { it.requestId == requestId }
+        DiagLog.i(TAG, "APPROVED join request=$requestId device=${request.deviceId.take(8)} channel=${request.channelId}")
         acceptJoin(request.deviceId, request.channelId)
         scope.launch {
             sendTo(
@@ -620,10 +649,18 @@ class LocalHostServer(
         // Authorization: only an APPROVED member holding the floor may transmit (§6).
         val packet = try {
             MediaPacketCodec.decode(bytes)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            if (DiagLog.shouldLog("host_bin_bad", first = 3, every = 100)) {
+                DiagLog.w(TAG, "media DROPPED: undecodable ${bytes.size}B frame from ${senderId.take(8)}")
+            }
             return
         }
-        if (packet.sender.value != senderId) return
+        if (packet.sender.value != senderId) {
+            if (DiagLog.shouldLog("host_bin_sender", first = 3, every = 100)) {
+                DiagLog.w(TAG, "media DROPPED: header sender ${packet.sender.value.take(8)} != socket ${senderId.take(8)}")
+            }
+            return
+        }
 
         // Channels this SENDER legitimately belongs to. `hostChannels` is only added
         // for the host device: adding it for everyone made every guest look like a
@@ -633,7 +670,12 @@ class LocalHostServer(
             addAll(deviceChannels[senderId].orEmpty())
             if (isHostDevice) addAll(hostChannels)
         }
-        if (senderChannels.isEmpty()) return
+        if (senderChannels.isEmpty()) {
+            if (DiagLog.shouldLog("host_bin_nochan", first = 3, every = 100)) {
+                DiagLog.w(TAG, "media DROPPED: sender ${senderId.take(8)} has no joined channel")
+            }
+            return
+        }
         val reachable = senderChannels.filterNot { isRevoked(it, senderId) }
         // A revoked member's media never reaches the group.
         if (reachable.isEmpty()) return
@@ -645,13 +687,31 @@ class LocalHostServer(
         val heldChannels = floor.holders()
             .filterValues { it == senderId }
             .keys
-        if (heldChannels.none { it in reachable }) return
+        if (heldChannels.none { it in reachable }) {
+            if (DiagLog.shouldLog("host_bin_nofloor", first = 3, every = 100)) {
+                DiagLog.w(
+                    TAG,
+                    "media DROPPED: sender ${senderId.take(8)} holds floor on $heldChannels, sends on $reachable",
+                )
+            }
+            return
+        }
 
         val deliverable = reachable.toSet()
-        sessions.entries
+        val recipients = sessions.entries
             .filter { it.key != senderId }
             .filter { (recipientChannels(it.key) intersect deliverable).isNotEmpty() }
-            .forEach { runCatching { it.value.send(Frame.Binary(true, bytes)) } }
+        recipients.forEach { runCatching { it.value.send(Frame.Binary(true, bytes)) } }
+        if (DiagLog.shouldLog("host_bin_ok", first = 3, every = 100)) {
+            DiagLog.i(
+                TAG,
+                "media RELAYED seq=${packet.sequence} epoch=${packet.epoch} ${senderId.take(8)} -> " +
+                    "${recipients.map { it.key.take(8) }} (${bytes.size}B)",
+            )
+        }
+        if (recipients.isEmpty() && DiagLog.shouldLog("host_bin_norecip", first = 3, every = 100)) {
+            DiagLog.w(TAG, "media dropped: NO recipients for ${senderId.take(8)} on $deliverable")
+        }
     }
 
     /** Channels [deviceId] is a member of, counting the host device's own picks. */
@@ -748,5 +808,6 @@ class LocalHostServer(
 
     companion object {
         const val NSD_FALLBACK_PORT = 53317
+        private const val TAG = "Host"
     }
 }

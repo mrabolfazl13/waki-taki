@@ -1,5 +1,6 @@
 package com.securetalk.core.network.transport
 
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.KeyEnvelope
@@ -172,10 +173,25 @@ abstract class BaseWsTransport(
     override suspend fun sendMedia(packet: MediaPacket) {
         val ws = webSocket
         if (ws == null) {
+            if (DiagLog.shouldLog("ws_media_nosock", first = 3, every = 100)) {
+                DiagLog.e("WS", "sendMedia: socket is null (packet seq=${packet.sequence} dropped)")
+            }
             onSocketDead()
             return
         }
-        if (!ws.send(MediaPacketCodec.encode(packet).toByteString())) onSocketDead()
+        val bytes = runCatching { MediaPacketCodec.encode(packet) }.getOrNull()
+        if (bytes == null) {
+            if (DiagLog.shouldLog("ws_media_enc", first = 3, every = 100)) {
+                DiagLog.e("WS", "sendMedia: MediaPacketCodec.encode FAILED (seq=${packet.sequence} sender=${packet.sender.value.take(8)})")
+            }
+            return
+        }
+        if (!ws.send(bytes.toByteString())) {
+            if (DiagLog.shouldLog("ws_media_send", first = 3, every = 100)) {
+                DiagLog.e("WS", "sendMedia: ws.send returned false (seq=${packet.sequence})")
+            }
+            onSocketDead()
+        }
     }
 
     override suspend fun sendKeyEnvelope(envelope: KeyEnvelope): Result<Unit> {
@@ -235,6 +251,7 @@ abstract class BaseWsTransport(
         override fun onOpen(webSocket: WebSocket, response: Response) {
             reconnectAttempt = 0
             _state.value = TransportState.CONNECTED
+            DiagLog.i("WS", "socket OPEN (${this@BaseWsTransport.javaClass.simpleName})")
             openSignal.getAndSet(null)?.complete(true)
             onOpenHook()
             // Re-join after reconnect: the server drops all state for the old socket.
@@ -242,17 +259,30 @@ abstract class BaseWsTransport(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            WsProtocol.decode(text)?.let {
-                onIncomingEvent(it)
-                emit(it)
+            val decoded = WsProtocol.decode(text)
+            if (decoded == null) {
+                if (DiagLog.shouldLog("ws_decode_drop", first = 5, every = 50)) {
+                    DiagLog.w("WS", "text frame DROPPED (decode=null): ${text.take(120)}")
+                }
+                return
             }
+            onIncomingEvent(decoded)
+            emit(decoded)
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
-            WsProtocol.decodeMedia(bytes.toByteArray())?.let { emit(it) }
+            val decoded = WsProtocol.decodeMedia(bytes.toByteArray())
+            if (decoded == null) {
+                if (DiagLog.shouldLog("ws_media_drop", first = 3, every = 100)) {
+                    DiagLog.w("WS", "binary frame DROPPED (${bytes.size}B could not be decoded)")
+                }
+                return
+            }
+            emit(decoded)
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            DiagLog.i("WS", "socket CLOSED code=$code reason=$reason")
             if (userInitiatedClose.get()) {
                 openSignal.getAndSet(null)?.complete(false)
                 _state.value = TransportState.DISCONNECTED
@@ -287,6 +317,7 @@ abstract class BaseWsTransport(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            DiagLog.e("WS", "socket FAILURE (${this@BaseWsTransport.javaClass.simpleName})", t)
             openSignal.getAndSet(null)?.complete(false)
             if (userInitiatedClose.get()) {
                 _state.value = TransportState.DISCONNECTED

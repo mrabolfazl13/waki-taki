@@ -1,5 +1,6 @@
 package com.securetalk.core.network.impl
 
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.domain.CommunicationTransport
 import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.DeviceId
@@ -68,8 +69,10 @@ class EnvelopeTransportImpl(
             // "Sender key unavailable" and a denied floor for the whole channel).
             var delivered = 0
             envelopes.forEach { envelope ->
-                if (transport.sendKeyEnvelope(envelope).isSuccess) delivered++
+                val ok = transport.sendKeyEnvelope(envelope).isSuccess
+                if (ok) delivered++ else DiagLog.e(TAG, "distribute: send to ${envelope.recipientDeviceId.value.take(8)} FAILED")
             }
+            DiagLog.i(TAG, "distribute(local): $delivered/${envelopes.size} envelopes sent")
             if (envelopes.isNotEmpty() && delivered == 0) {
                 Result.failure(IllegalStateException("None of ${envelopes.size} key envelopes could be delivered"))
             } else {
@@ -77,6 +80,7 @@ class EnvelopeTransportImpl(
             }
         }
     } catch (e: Exception) {
+        DiagLog.e(TAG, "distribute FAILED", e)
         Result.failure(e)
     }
 
@@ -105,7 +109,12 @@ class EnvelopeTransportImpl(
             }
             Result.success(envelopes)
         } catch (e: Exception) {
+            DiagLog.e(TAG, "fetchPending FAILED channel=${channelId.value}", e)
             Result.failure(e)
         }
+    }
+
+    private companion object {
+        const val TAG = "Keys"
     }
 }

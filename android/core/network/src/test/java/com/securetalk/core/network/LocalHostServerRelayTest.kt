@@ -186,6 +186,30 @@ class LocalHostServerRelayTest {
         assertTrue("missing device must answer found=false", (missing as WsEvent.BundleOffer).found.not() || missing.bundle == null)
     }
 
+    @Test
+    fun `joining member triggers a roster broadcast carrying every device id`() {
+        // Regression: acceptJoin sent `joined` only to the newcomer and never
+        // broadcast `presence.roster`, so the host (and every earlier member)
+        // never learned the new device id — their sender-key distribution list
+        // stayed empty and the newcomer heard nothing.
+        val first = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
+
+        val second = connect(GUEST_B).also { it.joinAndWait(CHANNEL) }
+
+        val rosterText = first.awaitText(4_000) {
+            it.contains("\"presence.roster\"") && it.contains(GUEST_B)
+        }
+        assertNotNull("no presence.roster carrying the newcomer reached the existing member", rosterText)
+        val event = WsProtocol.decode(rosterText!!)
+        assertTrue("decoded to $event instead of RosterUpdated", event is WsEvent.RosterUpdated)
+        event as WsEvent.RosterUpdated
+        assertEquals(CHANNEL, event.channelId.value)
+        val ids = event.present.map { it.deviceId.value }
+        assertTrue("roster must contain the earlier member A: $ids", ids.contains(GUEST_A))
+        assertTrue("roster must contain the newcomer B: $ids", ids.contains(GUEST_B))
+        assertTrue("second client must also receive its own joined event", second.isOpen())
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
@@ -247,6 +271,8 @@ class LocalHostServerRelayTest {
         fun send(text: String) {
             assertTrue("could not send text", socket.send(text))
         }
+
+        fun isOpen(): Boolean = socket.send("""{"type":"ping","data":{}}""")
 
         fun sendMedia(payload: ByteArray, sequence: Long) {
             val packet = MediaPacket(

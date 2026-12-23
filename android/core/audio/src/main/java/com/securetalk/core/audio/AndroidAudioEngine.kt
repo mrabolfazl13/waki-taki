@@ -13,6 +13,7 @@ import android.media.audiofx.NoiseSuppressor
 import com.securetalk.core.audio.codec.AudioCodec
 import com.securetalk.core.audio.codec.MediaCodecCodec
 import com.securetalk.core.audio.jitter.JitterBuffer
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.domain.AudioEngine
 import com.securetalk.core.common.model.AudioRoute
 import com.securetalk.core.common.model.EncodedFrame
@@ -113,6 +114,7 @@ class AndroidAudioEngine(
         try {
             if (capturing.get()) return@withContext Result.success(Unit)
 
+            DiagLog.i(TAG, "startCapture: initializing AudioRecord")
             val minBuf = AudioRecord.getMinBufferSize(
                 MediaCodecCodec.SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -132,12 +134,23 @@ class AndroidAudioEngine(
                 .setBufferSizeInBytes(maxOf(minBuf * 2, frameSamples * 2 * 10))
                 .build()
             require(rec.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord not initialized (mic permission?)" }
+            DiagLog.i(
+                TAG,
+                "AudioRecord ready: state=INITIALIZED source=VOICE_COMMUNICATION rate=${MediaCodecCodec.SAMPLE_RATE} " +
+                    "minBuf=$minBuf session=${rec.audioSessionId}",
+            )
 
             record = rec
             val session = rec.audioSessionId
             if (session != 0) {
-                if (AcousticEchoCanceler.isAvailable()) echoCanceler = AcousticEchoCanceler.create(session)?.apply { enabled = true }
-                if (NoiseSuppressor.isAvailable()) noiseSuppressor = NoiseSuppressor.create(session)?.apply { enabled = true }
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(session)?.apply { enabled = true }
+                    DiagLog.i(TAG, "AEC enabled=${echoCanceler?.enabled}")
+                }
+                if (NoiseSuppressor.isAvailable()) {
+                    noiseSuppressor = NoiseSuppressor.create(session)?.apply { enabled = true }
+                    DiagLog.i(TAG, "NS enabled=${noiseSuppressor?.enabled}")
+                }
             }
 
             ensureCaptureCodec()
@@ -146,6 +159,7 @@ class AndroidAudioEngine(
             captureJob = engineScope.launch { captureLoop(rec) }
             Result.success(Unit)
         } catch (e: Exception) {
+            DiagLog.e(TAG, "startCapture FAILED", e)
             Result.failure(e)
         }
     }
@@ -163,12 +177,27 @@ class AndroidAudioEngine(
         val readBuffer = ShortArray(frameSamples)
         val pending = ShortArray(frameSamples)
         var pendingCount = 0
+        var framesCaptured = 0
+        var framesEmitted = 0
+        var readErrors = 0
 
-        rec.startRecording()
+        try {
+            rec.startRecording()
+            DiagLog.i(TAG, "captureLoop: recording started state=${rec.recordingState}")
+        } catch (e: Exception) {
+            DiagLog.e(TAG, "captureLoop: startRecording FAILED", e)
+            capturing.set(false)
+            return
+        }
         try {
             while (engineScope.isActive && capturing.get()) {
                 val read = rec.read(readBuffer, 0, readBuffer.size)
                 if (read <= 0) {
+                    // Negative values are AudioRecord error codes (-3 bad value, -6 dead object...).
+                    if (DiagLog.shouldLog("cap_read_err", first = 3, every = 25)) {
+                        DiagLog.w(TAG, "captureLoop: read returned $read (errors=$readErrors)")
+                    }
+                    readErrors++
                     kotlinx.coroutines.delay(5)
                     continue
                 }
@@ -181,14 +210,42 @@ class AndroidAudioEngine(
                     offset += take
                     if (pendingCount == frameSamples) {
                         pendingCount = 0
+                        framesCaptured++
+                        // RMS of the captured window: proves the mic is actually
+                        // delivering audio (a dead/silenced mic reads zeros).
+                        if (framesCaptured <= 5 || framesCaptured % 50 == 0) {
+                            DiagLog.i(TAG, "mic frame #$framesCaptured rms=${rmsOf(pending)} peak=${peakOf(pending)}")
+                        }
                         val encoded = encodeOrRecover(pending) ?: continue
+                        framesEmitted++
+                        if (framesEmitted <= 3 || framesEmitted % 50 == 0) {
+                            DiagLog.i(TAG, "encoded frame #$framesEmitted bytes=${encoded.size} (captured=$framesCaptured)")
+                        }
                         _captureFrames.tryEmit(EncodedFrame(encoded, MediaCodecCodec.SAMPLE_RATE))
                     }
                 }
             }
+        } catch (e: Exception) {
+            DiagLog.e(TAG, "captureLoop crashed after captured=$framesCaptured emitted=$framesEmitted", e)
         } finally {
+            DiagLog.i(TAG, "captureLoop ended: captured=$framesCaptured emitted=$framesEmitted readErrors=$readErrors")
             runCatching { rec.stop() }
         }
+    }
+
+    private fun rmsOf(samples: ShortArray): Int {
+        var sum = 0.0
+        for (s in samples) sum += s.toDouble() * s
+        return kotlin.math.sqrt(sum / samples.size).toInt()
+    }
+
+    private fun peakOf(samples: ShortArray): Int {
+        var max = 0
+        for (s in samples) {
+            val a = kotlin.math.abs(s.toInt())
+            if (a > max) max = a
+        }
+        return max
     }
 
     /**
@@ -200,15 +257,25 @@ class AndroidAudioEngine(
      * the very first frame would make every press start with a codec restart.
      */
     private fun encodeOrRecover(samples: ShortArray): ByteArray? {
-        val codec = ensureCaptureCodec() ?: return null
+        val codec = ensureCaptureCodec()
+        if (codec == null) {
+            if (DiagLog.shouldLog("enc_codec_null", first = 1, every = 100)) {
+                DiagLog.e(TAG, "encode: capture codec unavailable (MediaCodec create failed)")
+            }
+            return null
+        }
         val first = runCatching { codec.encode(samples) }.getOrNull()
         if (first != null && first.isNotEmpty()) {
             encodeFailures.set(0)
             return first
         }
+        if (DiagLog.shouldLog("enc_empty", first = 3, every = 50)) {
+            DiagLog.w(TAG, "encode: empty output (failures=${encodeFailures.get()})")
+        }
         if (encodeFailures.incrementAndGet() < ENCODE_FAILURES_BEFORE_REBUILD) return null
 
         encodeFailures.set(0)
+        DiagLog.w(TAG, "encode: rebuilding capture codec after repeated empty output")
         val rebuilt = rebuildCaptureCodec() ?: return null
         val retry = runCatching { rebuilt.encode(samples) }.getOrNull()
         return retry?.takeIf { it.isNotEmpty() }
@@ -236,6 +303,7 @@ class AndroidAudioEngine(
     }
 
     override suspend fun stopCapture() {
+        DiagLog.i(TAG, "stopCapture")
         capturing.set(false)
         captureJob?.cancel()
         captureJob = null
@@ -253,6 +321,7 @@ class AndroidAudioEngine(
 
     override suspend fun startPlayback(channelId: ChannelId) {
         kotlinx.coroutines.withContext(Dispatchers.IO) {
+            DiagLog.i(TAG, "startPlayback channel=${channelId.value}")
             stopPlaybackInternal()
             jitterBuffers.getOrPut(channelId.value) { JitterBuffer() }.clear()
             activePlaybackChannel = channelId
@@ -282,6 +351,7 @@ class AndroidAudioEngine(
                 .build()
             newTrack.play()
             track = newTrack
+            DiagLog.i(TAG, "AudioTrack ready: state=${newTrack.state} playState=${newTrack.playState} minBuf=$minBuf session=${newTrack.audioSessionId}")
 
             ensurePlaybackCodec()
             decodeFailures.set(0)
@@ -293,6 +363,8 @@ class AndroidAudioEngine(
     private suspend fun playbackLoop(channelId: ChannelId) {
         val t = track ?: return
         val silence = ShortArray(frameSamples)
+        var packetsDecoded = 0
+        var underflows = 0
         while (engineScope.isActive && activePlaybackChannel == channelId && t.state == AudioTrack.STATE_INITIALIZED) {
             val encoded = jitterBuffers[channelId.value]?.pop()
             // Track how many consecutive packets produced no audio, so a decoder
@@ -301,6 +373,10 @@ class AndroidAudioEngine(
             val decoded = if (encoded == null) {
                 // Underflow: packet-loss concealment with a silence frame (plc counted).
                 plcCounters.merge(channelId.value, 1L, Long::plus)
+                underflows++
+                if (DiagLog.shouldLog("play_underflow", first = 3, every = 100)) {
+                    DiagLog.i(TAG, "playback: jitter underflow (total=$underflows, packetsDecoded=$packetsDecoded)")
+                }
                 null
             } else {
                 decodeOrRecover(encoded)
@@ -308,12 +384,22 @@ class AndroidAudioEngine(
 
             // Never write an empty buffer: AudioTrack rejects it and the loop spins.
             val pcm = if (decoded == null || decoded.isEmpty()) silence else decoded
-            t.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+            if (decoded != null && decoded.isNotEmpty()) {
+                packetsDecoded++
+                if (packetsDecoded <= 3 || packetsDecoded % 50 == 0) {
+                    DiagLog.i(TAG, "playback: packet #$packetsDecoded encodedBytes=${encoded?.size} pcmSamples=${decoded.size} rms=${rmsOf(decoded)}")
+                }
+            }
+            val written = t.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING)
+            if (written < 0 && DiagLog.shouldLog("play_write_err", first = 3, every = 50)) {
+                DiagLog.w(TAG, "playback: AudioTrack.write returned $written")
+            }
 
             // Sound that is not playing at real time either underruns or builds latency.
             // Wait for one frame duration so playback consumes exactly one frame.
             kotlinx.coroutines.delay(FRAME_MS.toLong())
         }
+        DiagLog.i(TAG, "playbackLoop ended channel=${channelId.value} decoded=$packetsDecoded underflows=$underflows")
     }
 
     /**
@@ -325,15 +411,25 @@ class AndroidAudioEngine(
      * is a fresh independent frame.
      */
     private fun decodeOrRecover(encoded: ByteArray): ShortArray? {
-        val codec = ensurePlaybackCodec() ?: return null
+        val codec = ensurePlaybackCodec()
+        if (codec == null) {
+            if (DiagLog.shouldLog("dec_codec_null", first = 1, every = 100)) {
+                DiagLog.e(TAG, "decode: playback codec unavailable (MediaCodec create failed)")
+            }
+            return null
+        }
         val first = runCatching { codec.decode(encoded) }.getOrNull()
         if (first != null && first.isNotEmpty()) {
             decodeFailures.set(0)
             return first
         }
+        if (DiagLog.shouldLog("dec_empty", first = 3, every = 50)) {
+            DiagLog.w(TAG, "decode: empty output for ${encoded.size}-byte packet (failures=${decodeFailures.get()})")
+        }
         if (decodeFailures.incrementAndGet() < DECODE_FAILURES_BEFORE_REBUILD) return null
 
         decodeFailures.set(0)
+        DiagLog.w(TAG, "decode: rebuilding playback codec after repeated empty output")
         val rebuilt = rebuildPlaybackCodec() ?: return null
         return runCatching { rebuilt.decode(encoded) }.getOrNull()?.takeIf { it.isNotEmpty() }
     }
@@ -361,6 +457,9 @@ class AndroidAudioEngine(
     }
 
     override fun submitEncoded(channelId: ChannelId, encodedPayload: ByteArray, plc: Boolean) {
+        if (DiagLog.shouldLog("submit_${channelId.value}", first = 3, every = 50)) {
+            DiagLog.i(TAG, "submitEncoded channel=${channelId.value} bytes=${encodedPayload.size}")
+        }
         val jitter = jitterBuffers.getOrPut(channelId.value) { JitterBuffer() }
         jitter.push(encodedPayload)
     }
@@ -407,6 +506,8 @@ class AndroidAudioEngine(
     }
 
     private companion object {
+        const val TAG = "Audio"
+
         /** Rebuild the encoder only after this many consecutive empty results. */
         const val ENCODE_FAILURES_BEFORE_REBUILD = 5
 

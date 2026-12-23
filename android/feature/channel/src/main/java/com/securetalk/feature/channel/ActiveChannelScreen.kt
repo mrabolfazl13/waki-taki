@@ -266,6 +266,18 @@ fun ActiveChannelScreen(
                 onLeave()
             }, Modifier.weight(0.8f), style = StButtonStyle.Danger, compact = true)
         }
+        // Diagnostic export: writes the full pipeline log (mic -> encode -> encrypt ->
+        // relay -> decrypt -> playback) to a text file and opens the share sheet.
+        val diagContext = androidx.compose.ui.platform.LocalContext.current
+        StButton(
+            "خروجی گزارش عیب‌یابی",
+            { com.securetalk.core.design.DiagExport.share(diagContext) },
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 4.dp),
+            style = StButtonStyle.Ghost,
+            compact = true,
+        )
     }
 }
 private fun holderName(members: List<com.securetalk.core.common.model.Member>, holder: com.securetalk.core.common.model.DeviceId): String =
@@ -329,6 +341,16 @@ fun ChannelSettingsScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        val diagContext = androidx.compose.ui.platform.LocalContext.current
+        StButton(
+            "خروجی گزارش عیب‌یابی",
+            { com.securetalk.core.design.DiagExport.share(diagContext) },
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            style = StButtonStyle.Ghost,
+        )
+        Spacer(Modifier.height(8.dp))
         }
     }
 }

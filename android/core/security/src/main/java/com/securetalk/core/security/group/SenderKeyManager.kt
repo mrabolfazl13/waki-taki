@@ -1,5 +1,6 @@
 package com.securetalk.core.security.group
 
+import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.domain.SecureSessionManager
 import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.DeviceId
@@ -96,14 +97,32 @@ class SenderKeyManager(
         val (_, seed) = ownKeys.getValue(channelId.value)
         val me = identityManager.ensureIdentity().identity.deviceId
         val members = memberDirectory.memberDevices(channelId).filterNot { it == me }
+        DiagLog.i(TAG, "distribute: channel=${channelId.value} epoch=$epoch members=${members.map { shortId(it) }}")
+        if (members.isEmpty()) {
+            DiagLog.w(TAG, "distribute: NO target members known — nobody will receive our sender key")
+        }
         val envelopes = members.mapNotNull { peer ->
-            val session = sessionManager.ensureSession(peer, null).getOrNull() ?: return@mapNotNull null
+            val session = sessionManager.ensureSession(peer, null).getOrNull()
+            if (session == null) {
+                DiagLog.e(TAG, "distribute: ensureSession FAILED for ${shortId(peer)}")
+                return@mapNotNull null
+            }
             val payload = buildSenderKeyPayload(channelId, epoch, me, seed)
             val aad = aadForEnvelope(channelId, epoch)
-            val ciphertext = sessionManager.encryptForPeer(peer, payload, aad).getOrNull() ?: return@mapNotNull null
+            val ciphertext = sessionManager.encryptForPeer(peer, payload, aad).getOrNull()
+            if (ciphertext == null) {
+                DiagLog.e(TAG, "distribute: encryptForPeer FAILED for ${shortId(peer)}")
+                return@mapNotNull null
+            }
             KeyEnvelope(channelId, epoch, me, peer, ciphertext)
         }
-        if (envelopes.isNotEmpty()) envelopeTransport.distribute(envelopes).getOrThrow()
+        DiagLog.i(TAG, "distribute: built ${envelopes.size}/${members.size} envelopes")
+        if (envelopes.isNotEmpty()) {
+            envelopeTransport.distribute(envelopes)
+                .onSuccess { DiagLog.i(TAG, "distribute: transport accepted ${envelopes.size} envelopes") }
+                .onFailure { DiagLog.e(TAG, "distribute: transport FAILED", it) }
+                .getOrThrow()
+        }
     }
 
     override suspend fun encryptMedia(channelId: ChannelId, plaintextFrame: ByteArray): Result<MediaPacket> {
@@ -120,6 +139,9 @@ class SenderKeyManager(
             val ciphertext = engine.aesGcmEncrypt(key, nonce, plaintextFrame, aad)
             Result.success(MediaPacket(epoch.toInt(), me, seq, ciphertext))
         } catch (e: Exception) {
+            if (DiagLog.shouldLog("enc_fail_${channelId.value}", first = 3, every = 50)) {
+                DiagLog.e(TAG, "encryptMedia FAILED channel=${channelId.value}", e)
+            }
             Result.failure(e)
         }
     }
@@ -127,8 +149,20 @@ class SenderKeyManager(
     override suspend fun decryptMedia(channelId: ChannelId, packet: MediaPacket): Result<ByteArray> {
         return try {
             val senderKey = peerKeys[channelId.value]?.get(packet.sender.value)
-                ?: return Result.failure(IllegalStateException("No sender key for ${packet.sender} at epoch ${packet.epoch}"))
+            if (senderKey == null) {
+                if (DiagLog.shouldLog("dec_nokey_${channelId.value}", first = 3, every = 100)) {
+                    DiagLog.e(
+                        TAG,
+                        "decryptMedia: NO sender key for ${shortId(packet.sender)} in ${channelId.value} " +
+                            "(known senders=${peerKeys[channelId.value]?.keys?.map { shortId(DeviceId(it)) }})",
+                    )
+                }
+                return Result.failure(IllegalStateException("No sender key for ${packet.sender} at epoch ${packet.epoch}"))
+            }
             if (senderKey.epoch != packet.epoch.toLong()) {
+                if (DiagLog.shouldLog("dec_epoch_${channelId.value}", first = 3, every = 100)) {
+                    DiagLog.e(TAG, "decryptMedia: epoch mismatch packet=${packet.epoch} key=${senderKey.epoch}")
+                }
                 return Result.failure(IllegalStateException("Stale epoch ${packet.epoch}; current ${senderKey.epoch}"))
             }
             if (revokedSenders.contains(revocationKey(channelId.value, packet.sender.value))) {
@@ -139,6 +173,9 @@ class SenderKeyManager(
             }
             synchronized(window) {
                 if (!window.accept(packet.sequence)) {
+                    if (DiagLog.shouldLog("dec_replay_${channelId.value}", first = 3, every = 100)) {
+                        DiagLog.w(TAG, "decryptMedia: replay/old seq ${packet.sequence} from ${shortId(packet.sender)}")
+                    }
                     return Result.failure(IllegalStateException("Replay detected: seq ${packet.sequence}"))
                 }
             }
@@ -148,7 +185,15 @@ class SenderKeyManager(
             val aad = NonceDeriver.mediaAad(packet.epoch, senderBytes, packet.sequence)
             val nonce = NonceDeriver.derive(packet.sequence, salt)
             Result.success(engine.aesGcmDecrypt(key, nonce, packet.payload, aad))
+                .also {
+                    if (DiagLog.shouldLog("dec_ok_${channelId.value}", first = 3, every = 100)) {
+                        DiagLog.i(TAG, "decryptMedia: OK seq=${packet.sequence} from ${shortId(packet.sender)} bytes=${it.getOrNull()?.size}")
+                    }
+                }
         } catch (e: Exception) {
+            if (DiagLog.shouldLog("dec_fail_${channelId.value}", first = 5, every = 100)) {
+                DiagLog.e(TAG, "decryptMedia: AEAD/parse FAILED seq=${packet.sequence} from ${shortId(packet.sender)}", e)
+            }
             Result.failure(e)
         }
     }
@@ -168,8 +213,17 @@ class SenderKeyManager(
             peerKeys.getOrPut(channel.value) { ConcurrentHashMap() }[sender.value] =
                 SenderKeyEntry(channel, epoch, sender, seed)
             localEpoch.putIfAbsent(channel.value, epoch)
+            DiagLog.i(
+                TAG,
+                "envelope accepted: channel=${channel.value} epoch=$epoch from=${shortId(sender)} (ct=${envelope.ciphertext.size})",
+            )
             Result.success(Unit)
         } catch (e: Exception) {
+            DiagLog.e(
+                TAG,
+                "envelope REJECTED: from=${shortId(envelope.senderDeviceId)} channel=${envelope.channelId.value} epoch=${envelope.epoch}",
+                e,
+            )
             Result.failure(e)
         }
     }
@@ -219,7 +273,10 @@ class SenderKeyManager(
     private fun replayKey(channel: String, sender: String, epoch: Long) = "$channel|$sender|$epoch"
     private fun revocationKey(channel: String, sender: String) = "$channel|$sender"
 
+    private fun shortId(id: DeviceId): String = id.value.take(8)
+
     private companion object {
+        const val TAG = "Keys"
         const val REPLAY_WINDOW = 128
         val INFO_KEY = "securetalk-sender-key".toByteArray(Charsets.UTF_8)
         val INFO_SALT = "securetalk-sender-salt".toByteArray(Charsets.UTF_8)
