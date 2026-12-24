@@ -647,9 +647,11 @@ class LocalHostServer(
     private suspend fun handleBinary(senderId: String, bytes: ByteArray) {
         // Parse ONLY the plaintext header (epoch|sender|seq); the ciphertext is opaque.
         // Authorization: only an APPROVED member holding the floor may transmit (§6).
+        DiagLog.tick(TP_IN, bytes.size)
         val packet = try {
             MediaPacketCodec.decode(bytes)
         } catch (e: Exception) {
+            DiagLog.tick(TP_DROP, bytes.size)
             if (DiagLog.shouldLog("host_bin_bad", first = 3, every = 100)) {
                 DiagLog.w(TAG, "media DROPPED: undecodable ${bytes.size}B frame from ${senderId.take(8)}")
             }
@@ -702,11 +704,16 @@ class LocalHostServer(
             .filter { it.key != senderId }
             .filter { (recipientChannels(it.key) intersect deliverable).isNotEmpty() }
         recipients.forEach { runCatching { it.value.send(Frame.Binary(true, bytes)) } }
-        if (DiagLog.shouldLog("host_bin_ok", first = 3, every = 100)) {
+        // Counted unconditionally: the old rate-limited "RELAYED" line only printed
+        // once per 100 packets, which made a 50 fps stream look like 1 packet/2 s.
+        // This register is the ground truth for "did the host actually fan out".
+        val relayStat = DiagLog.tick(TP_RELAY)
+        if (relayStat.total <= 3 || DiagLog.tickSampled(TP_RELAY, 5_000)) {
             DiagLog.i(
                 TAG,
                 "media RELAYED seq=${packet.sequence} epoch=${packet.epoch} ${senderId.take(8)} -> " +
-                    "${recipients.map { it.key.take(8) }} (${bytes.size}B)",
+                    "${recipients.map { it.key.take(8) }} (${bytes.size}B) " +
+                    "total=${relayStat.total} lastSecond=${relayStat.lastSecond}/s peak=${relayStat.peakPerSecond}/s",
             )
         }
         if (recipients.isEmpty() && DiagLog.shouldLog("host_bin_norecip", first = 3, every = 100)) {
@@ -809,5 +816,12 @@ class LocalHostServer(
     companion object {
         const val NSD_FALLBACK_PORT = 53317
         private const val TAG = "Host"
+
+        /** Counted register of packets the host actually fanned out to at least one peer. */
+        const val TP_RELAY = "media.relay"
+        /** Packets that reached [handleBinary] at all, before any authorization check. */
+        const val TP_IN = "media.host.in"
+        /** Packets the host refused (no channel / no floor / revoked / bad header). */
+        const val TP_DROP = "media.host.dropped"
     }
 }

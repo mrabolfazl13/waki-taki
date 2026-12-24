@@ -569,3 +569,22 @@ seeded from the real permission state.
 On real devices this discarded a large share of 20 ms frames. Both directions
 now poll until a real packet/PCM is produced (15 ms budget), skip config
 buffers, and clamp the output buffer limit.
+
+### T-6.A12 - Sequence counter, transport-state latch & counted throughput (v0.1.12)
+
+Three field-diagnosis fixes:
+
+- `SenderKeyManager.nextSequence` used `ConcurrentHashMap.merge` and returned its
+  **previous** value, so every packet kept `seq=2` and the receiver's ReplayWindow
+  rejected all frames after the first two. Replaced with atomic `compute { (prev ?: 0L) + 1L }`.
+- `AppModule.mergedState` only updated while the mode guard held at emission time,
+  so after an explicit mode switch it could stay DISCONNECTED while the real offline
+  socket was up — every bundle lookup aborted with "local transport not connected"
+  and sender keys were never distributed. `syncState()` now reads the active
+  transport's current value at emission; `SecureSessionManager` uses
+  `@LocalTransportQualifier LocalTransport` directly in local mode;
+  `LocalPreKeyBundleDirectory` dropped its hard state pre-check (send fails fast).
+- `DiagLog.tick` adds unconditional counted throughput registers (`media.tx`,
+  `media.rx`, `media.host.in`, `media.host.relay`, `media.host.dropped`) with a
+  tumbling 1-second window and peak/s, dumped under "throughput" in the exported
+  report — eliminating ambiguity from rate-limited sample lines.

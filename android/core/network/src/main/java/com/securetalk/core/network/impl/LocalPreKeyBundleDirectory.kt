@@ -29,9 +29,19 @@ class LocalPreKeyBundleDirectory(
 ) : PreKeyBundleDirectory {
 
     override suspend fun bundleFor(deviceId: DeviceId): Result<PreKeyBundleData?> {
+        // NO state pre-check here. The previous gate compared against a *latched*
+        // merged state which could still read DISCONNECTED long after the socket
+        // was up (the merged flow only updated on mode-active transitions), so
+        // every lookup bailed out with "local transport not connected" while the
+        // session log simultaneously showed CONNECTED. That single line is what
+        // kept sender keys from ever being distributed -> total silence.
+        // Sending is the real test: it fails fast if the socket is gone.
         if (transport.state.value != com.securetalk.core.common.model.TransportState.CONNECTED) {
-            DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: local transport not connected")
-            return Result.failure(IllegalStateException("Local transport not connected"))
+            DiagLog.w(
+                TAG,
+                "bundleFor ${deviceId.value.take(8)}: state reports " +
+                    "${transport.state.value} — trying anyway (state can lag)",
+            )
         }
         val requestId = UUID.randomUUID().toString()
         val sent = transport.send(WsCommand.BundleRequest(requestId, deviceId))

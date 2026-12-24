@@ -27,6 +27,8 @@ object DiagLog {
     private val lock = Any()
     private val entries = ArrayDeque<Entry>(MAX_ENTRIES)
     private val counters = HashMap<String, Int>()
+    private val throughput = HashMap<String, Throughput>()
+    private val lastEmit = HashMap<String, Long>()
 
     @Volatile
     private var sink: ((Entry) -> Unit)? = null
@@ -46,6 +48,67 @@ object DiagLog {
         val detail = if (error == null) "" else " (${error.javaClass.simpleName}: ${error.message ?: "no message"})"
         append("E", tag, message + detail)
     }
+
+    /** Running packet counter plus a tumbling one-second rate window. */
+    class Throughput internal constructor() {
+        @Volatile var total: Long = 0
+            private set
+        @Volatile var bytes: Long = 0
+            private set
+        @Volatile var currentSecond: Long = -1
+            private set
+        @Volatile var thisSecond: Int = 0
+            private set
+        @Volatile var lastSecond: Int = 0
+            private set
+        @Volatile var peakPerSecond: Int = 0
+            private set
+
+        internal fun record(size: Int): Unit = synchronized(this) {
+            val now = System.currentTimeMillis() / 1000
+            if (now != currentSecond) {
+                if (currentSecond > 0) lastSecond = thisSecond
+                // A gap of more than one second means the flow stopped, not that
+                // the rate was averaged: report an empty window rather than a lie.
+                if (now - currentSecond > 1 && currentSecond > 0) lastSecond = 0
+                currentSecond = now
+                thisSecond = 0
+            }
+            total++
+            bytes += size
+            thisSecond++
+            if (thisSecond > peakPerSecond) peakPerSecond = thisSecond
+        }
+
+        /** True when packets are actually flowing right now (current window non-empty). */
+        val flowing: Boolean get() = thisSecond > 0
+    }
+
+    /**
+     * Counts every high-rate event even when the log line itself is sampled.
+     *
+     * Rate limiting ([shouldLog]) only decides whether a LINE is written, so a
+     * field report showing "1 media relay per 2 s" next to a sender producing
+     * 50 frames/s is ambiguous: it may be the sampler, not the pipeline. Counting
+     * here makes the real throughput visible in [dump] regardless of sampling.
+     */
+    fun tick(key: String, bytes: Int = 0): Throughput = synchronized(lock) {
+        val stat = throughput.getOrPut(key) { Throughput() }
+        stat.record(bytes)
+        stat
+    }
+
+    /** Called by [tick]; true when at most [everyMs] elapsed since the last call for [key]. */
+    fun tickSampled(key: String, everyMs: Long): Boolean = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        val last = lastEmit[key] ?: 0L
+        if (now - last < everyMs) return false
+        lastEmit[key] = now
+        true
+    }
+
+    /** Per-key counters as they stand right now, for a log line. */
+    fun stat(key: String): Throughput? = synchronized(lock) { throughput[key] }
 
     /**
      * Rate-limits high-frequency logs: true for the first [first] occurrences of
@@ -77,6 +140,16 @@ object DiagLog {
             sb.append(time).append(" [").append(e.level).append("] ")
                 .append(e.tag).append(": ").append(e.message).append('\n')
         }
+        if (throughput.isNotEmpty()) {
+            sb.append('\n').append("---- throughput (counted, not sampled) ----").append('\n')
+            throughput.entries.sortedBy { it.key }.forEach { (key, stat) ->
+                sb.append(key).append(": total=").append(stat.total)
+                    .append(" bytes=").append(stat.bytes)
+                    .append(" lastSecond=").append(stat.lastSecond)
+                    .append(" peakPerSecond=").append(stat.peakPerSecond)
+                    .append('\n')
+            }
+        }
         sb.toString()
     }
 
@@ -84,6 +157,8 @@ object DiagLog {
         synchronized(lock) {
             entries.clear()
             counters.clear()
+            throughput.clear()
+            lastEmit.clear()
         }
     }
 

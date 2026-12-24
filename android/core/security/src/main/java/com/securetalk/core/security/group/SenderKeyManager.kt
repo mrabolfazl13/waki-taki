@@ -137,6 +137,16 @@ class SenderKeyManager(
             val aad = NonceDeriver.mediaAad(epoch.toInt(), senderBytes, seq)
             val nonce = NonceDeriver.derive(seq, salt)
             val ciphertext = engine.aesGcmEncrypt(key, nonce, plaintextFrame, aad)
+            // Counted unconditionally: rate-limited log lines cannot tell whether
+            // the sender really produced 50 packets/s or the sampler hid them.
+            if (DiagLog.tick(TP_TX).let { it.total <= 3 || DiagLog.tickSampled(TP_TX, 5_000) }) {
+                val stat = DiagLog.stat(TP_TX)
+                DiagLog.i(
+                    TAG,
+                    "tx throughput: total=${stat?.total} seq=$seq epoch=$epoch " +
+                        "lastSecond=${stat?.lastSecond}/s peak=${stat?.peakPerSecond}/s",
+                )
+            }
             Result.success(MediaPacket(epoch.toInt(), me, seq, ciphertext))
         } catch (e: Exception) {
             if (DiagLog.shouldLog("enc_fail_${channelId.value}", first = 3, every = 50)) {
@@ -185,6 +195,16 @@ class SenderKeyManager(
             val aad = NonceDeriver.mediaAad(packet.epoch, senderBytes, packet.sequence)
             val nonce = NonceDeriver.derive(packet.sequence, salt)
             Result.success(engine.aesGcmDecrypt(key, nonce, packet.payload, aad))
+                .also { decoded ->
+                    if (decoded.isSuccess && DiagLog.tick(TP_RX).let { it.total <= 3 || DiagLog.tickSampled(TP_RX, 5_000) }) {
+                        val stat = DiagLog.stat(TP_RX)
+                        DiagLog.i(
+                            TAG,
+                            "rx throughput: total=${stat?.total} lastSecond=${stat?.lastSecond}/s " +
+                                "peak=${stat?.peakPerSecond}/s seq=${packet.sequence} from=${shortId(packet.sender)}",
+                        )
+                    }
+                }
                 .also {
                     if (DiagLog.shouldLog("dec_ok_${channelId.value}", first = 3, every = 100)) {
                         DiagLog.i(TAG, "decryptMedia: OK seq=${packet.sequence} from ${shortId(packet.sender)} bytes=${it.getOrNull()?.size}")
@@ -264,8 +284,16 @@ class SenderKeyManager(
     private fun deriveSalt(seed: ByteArray): ByteArray =
         engine.hkdfSha256(seed, ByteArray(32), INFO_SALT, 4)
 
+    /**
+     * Strictly increasing packet counter per channel.
+     *
+     * Field logs showed every media packet carrying `seq=2` even after hundreds of
+     * frames: the receiver's ReplayWindow then rejected everything after the first
+     * two packets, so audio was inaudible even once the sender key arrived.
+     * `compute` makes the increment atomic and unambiguous (no null-merge quirks).
+     */
     private fun nextSequence(channelKey: String): Long =
-        sendSequences.merge(channelKey, 1L) { _, v -> v + 1 } ?: 1L
+        sendSequences.compute(channelKey) { _, previous -> (previous ?: 0L) + 1L } ?: 1L
 
     private fun aadForEnvelope(channel: ChannelId, epoch: Long): ByteArray =
         "sk-envelope|${channel.value}|$epoch".toByteArray(Charsets.UTF_8)
@@ -278,6 +306,14 @@ class SenderKeyManager(
     private companion object {
         const val TAG = "Keys"
         const val REPLAY_WINDOW = 128
+
+        /**
+         * Keys of the counted throughput registers in [DiagLog]. Kept as constants so
+         * the sending side and the receiving side cannot drift apart, and so the
+         * exported log always shows the same two names under "throughput".
+         */
+        const val TP_TX = "media.tx"
+        const val TP_RX = "media.rx"
         val INFO_KEY = "securetalk-sender-key".toByteArray(Charsets.UTF_8)
         val INFO_SALT = "securetalk-sender-salt".toByteArray(Charsets.UTF_8)
     }

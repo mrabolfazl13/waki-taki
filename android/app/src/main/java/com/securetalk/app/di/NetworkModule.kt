@@ -297,12 +297,16 @@ object AppModule {
         // UI badge and the actual socket disagreed (PTT failed with "Transport
         // unavailable" while the screen claimed to be connected, or vice versa).
         val mergedState = MutableStateFlow(com.securetalk.core.common.model.TransportState.DISCONNECTED)
-        online.state.onEach {
-            if (!mode.useLocal) mergedState.value = it
-        }.launchIn(scope)
-        local.state.onEach {
-            if (mode.useLocal) mergedState.value = it
-        }.launchIn(scope)
+        // Mirror the transport that is ACTIVE AT EMISSION TIME, read from its current
+        // value. The old code latched whichever flow emitted while the mode guard
+        // happened to hold, so after an explicit mode switch the merged state could
+        // stay DISCONNECTED (or CONNECTED) while the real socket said otherwise —
+        // the UI badge lied and, worse, code that inspected `state` bailed out.
+        fun syncState() {
+            mergedState.value = if (mode.useLocal) local.state.value else online.state.value
+        }
+        online.state.onEach { syncState() }.launchIn(scope)
+        local.state.onEach { syncState() }.launchIn(scope)
         return object : CommunicationTransport {
             override val events: MutableSharedFlow<WsEvent> = merged
             override val state: StateFlow<com.securetalk.core.common.model.TransportState> = mergedState
@@ -342,15 +346,22 @@ object AppModule {
         engine: CryptoEngine,
         identity: DeviceIdentityManager,
         auth: AuthRepository,
-        transport: CommunicationTransport,
+        @LocalTransportQualifier localTransport: LocalTransport,
         mode: ModeHolder,
     ): SecureSessionManager {
         // OFFLINE the REST key directory cannot answer (no internet), so pairwise
         // sessions were never created, no sender key was distributed and every
         // media packet failed to decrypt — total silence with a green "connected".
         // Route bundle lookups through the local host relay in local mode.
+        //
+        // IMPORTANT: this uses the LOCAL transport directly, not the mode-merging
+        // wrapper. The wrapper's merged state flag could still read DISCONNECTED
+        // long after the offline socket was up (it only updated while the mode
+        // guard held), so every lookup aborted with "local transport not
+        // connected" while the session log showed CONNECTED — the exact reason
+        // `distribute: built 0/1 envelopes` appeared on every single press.
         // (Constructed inline: the class is not @Inject-annotated.)
-        val localBundles = com.securetalk.core.network.impl.LocalPreKeyBundleDirectory(transport)
+        val localBundles = com.securetalk.core.network.impl.LocalPreKeyBundleDirectory(localTransport)
         val directory = object : com.securetalk.core.security.session.PreKeyBundleDirectory {
             override suspend fun bundleFor(deviceId: com.securetalk.core.common.model.DeviceId): Result<com.securetalk.core.common.model.PreKeyBundleData?> =
                 if (mode.useLocal) localBundles.bundleFor(deviceId) else auth.bundleFor(deviceId)
