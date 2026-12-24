@@ -453,15 +453,13 @@ fun HostSetupScreen(
     val t = stTokens()
 
     com.securetalk.core.design.StScreen(modifier = Modifier.verticalScroll(rememberScrollState())) {
-        StTopBar(title = "میزبان آفلاین")
-        StCard(Modifier.padding(horizontal = 16.dp), accent = t.teal) {
-            Text(
-                "این گوشی میزبان محلی می‌شود: سرور داخلی روی پورت ۵۳۳۱۷، اعلام " +
-                    "از طریق NSD و رلهٔ پاکت‌های رمزشده. میزبان هرگز کلید گروهی ندارد و نمی‌تواند صدا را رمزگشایی کند.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = t.greyText,
-            )
-        }
+        StTopBar(title = "اتصال محلی (آفلاین)")
+        Text(
+            "یک گوشی میزبان می‌شود و بقیه با QR یا جستجوی خودکار به آن وصل می‌شوند — بدون اینترنت.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = t.greyText,
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
         Spacer(Modifier.height(14.dp))
         if (!running) {
             StButton("شروع میزبانی", {

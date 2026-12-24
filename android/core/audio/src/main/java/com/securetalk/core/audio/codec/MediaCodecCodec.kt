@@ -106,6 +106,18 @@ class MediaCodecAudioCodec(
     private val bufferInfo = MediaCodec.BufferInfo()
     private val outBufferInfo = MediaCodec.BufferInfo()
 
+    /**
+     * Monotonic presentation timestamps (µs), one frame step per input buffer.
+     * Every frame used to be queued with PTS=0; several Android MediaCodec
+     * implementations (notably Qualcomm/MTK Opus and AAC encoders) treat a
+     * non-increasing PTS as a duplicate or late frame and silently emit nothing,
+     * so the encoder looked "warm-up stuck" and the decoder got nothing to play.
+     * These counters are only read/written from the single capture/playback loop
+     * that owns this codec half, so no synchronization is needed.
+     */
+    private var nextEncodePtsUs = 0L
+    private var nextDecodePtsUs = 0L
+
     private companion object {
         /** How long to wait for an input buffer before giving up on a frame. */
         const val INPUT_TIMEOUT_US = 10_000L
@@ -154,7 +166,9 @@ class MediaCodecAudioCodec(
         inBuf.clear()
         val toCopy = minOf(inBuf.remaining(), pcmBytes.size)
         inBuf.put(pcmBytes, 0, toCopy)
-        enc.queueInputBuffer(inIndex, 0, toCopy, 0, 0)
+        val ptsUs = nextEncodePtsUs
+        nextEncodePtsUs += MediaCodecCodec.FRAME_MS * 1_000L
+        enc.queueInputBuffer(inIndex, 0, toCopy, ptsUs, 0)
 
         // MediaCodec is asynchronous: the packet is usually NOT ready on the first
         // dequeue. The old single 10 ms attempt returned empty for most frames on
@@ -195,7 +209,9 @@ class MediaCodecAudioCodec(
         inBuf.clear()
         val toCopy = minOf(inBuf.remaining(), encoded.size)
         inBuf.put(encoded, 0, toCopy)
-        dec.queueInputBuffer(inIndex, 0, toCopy, 0, 0)
+        val ptsUs = nextDecodePtsUs
+        nextDecodePtsUs += MediaCodecCodec.FRAME_MS * 1_000L
+        dec.queueInputBuffer(inIndex, 0, toCopy, ptsUs, 0)
 
         // Same asynchronous caveat as encode(): wait for the PCM instead of
         // dropping the packet on the first miss.

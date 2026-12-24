@@ -20,10 +20,19 @@ class JitterBuffer<T>(
     private var underflowStreak = 0
     private var overflowStreak = 0
 
-    val depth: Int get() = queue.size
-    val target: Int get() = targetDepth
-    val isPriming: Boolean get() = queue.size < targetDepth
+    val depth: Int @Synchronized get() = queue.size
+    val target: Int @Synchronized get() = targetDepth
+    val isPriming: Boolean @Synchronized get() = queue.size < targetDepth
 
+    /**
+     * [push]/[pop] are called from two different coroutines on two different
+     * dispatchers: `submitEncoded` (Default) fills the buffer while `playbackLoop`
+     * (IO) drains it. An unsynchronized ArrayDeque plus mutable depth/streak
+     * fields is a data race that loses frames and throws
+     * ConcurrentModificationException under load — the audio then stutters or
+     * dies even though every packet arrived. All access is serialized here.
+     */
+    @Synchronized
     fun push(item: T) {
         if (queue.size >= maxDepth) {
             queue.removeFirst() // drop oldest to keep latency bounded
@@ -35,6 +44,7 @@ class JitterBuffer<T>(
     }
 
     /** Returns next item, or null when buffering/empty (PLC event). */
+    @Synchronized
     fun pop(): T? {
         val item = if (queue.isEmpty()) {
             underflowStreak++
@@ -57,6 +67,7 @@ class JitterBuffer<T>(
         }
     }
 
+    @Synchronized
     fun clear() {
         queue.clear()
         underflowStreak = 0

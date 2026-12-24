@@ -181,20 +181,28 @@ class SenderKeyManager(
             val window = replayWindows.getOrPut(replayKey(channelId.value, packet.sender.value, packet.epoch.toLong())) {
                 ReplayWindow(REPLAY_WINDOW)
             }
+            // Check the window WITHOUT consuming the sequence first. The old code
+            // called accept() before AEAD verification, so a single corrupted or
+            // forged packet with a high sequence advanced `highest` and caused
+            // every subsequent legitimate frame to be rejected as "too old" —
+            // permanent silence after one bad packet. Only mark a sequence seen
+            // once its AEAD tag has been verified.
             synchronized(window) {
-                if (!window.accept(packet.sequence)) {
+                if (!window.wouldAccept(packet.sequence)) {
                     if (DiagLog.shouldLog("dec_replay_${channelId.value}", first = 3, every = 100)) {
                         DiagLog.w(TAG, "decryptMedia: replay/old seq ${packet.sequence} from ${shortId(packet.sender)}")
                     }
                     return Result.failure(IllegalStateException("Replay detected: seq ${packet.sequence}"))
                 }
+                val key = deriveKey(senderKey.seed)
+                val salt = deriveSalt(senderKey.seed)
+                val senderBytes = MediaPacketCodec.deviceIdToBytes(packet.sender)
+                val aad = NonceDeriver.mediaAad(packet.epoch, senderBytes, packet.sequence)
+                val nonce = NonceDeriver.derive(packet.sequence, salt)
+                val plaintext = engine.aesGcmDecrypt(key, nonce, packet.payload, aad)
+                window.accept(packet.sequence)
+                Result.success(plaintext)
             }
-            val key = deriveKey(senderKey.seed)
-            val salt = deriveSalt(senderKey.seed)
-            val senderBytes = MediaPacketCodec.deviceIdToBytes(packet.sender)
-            val aad = NonceDeriver.mediaAad(packet.epoch, senderBytes, packet.sequence)
-            val nonce = NonceDeriver.derive(packet.sequence, salt)
-            Result.success(engine.aesGcmDecrypt(key, nonce, packet.payload, aad))
                 .also { decoded ->
                     if (decoded.isSuccess && DiagLog.tick(TP_RX).let { it.total <= 3 || DiagLog.tickSampled(TP_RX, 5_000) }) {
                         val stat = DiagLog.stat(TP_RX)

@@ -45,7 +45,7 @@ class LocalFloorController(private val clock: () -> Long = System::currentTimeMi
 
         val current = floor.holder
         if (current == null) {
-            grant(channelId, floor, deviceId, now)
+            grant(floor, deviceId, now)
             return RequestResult(true, null, null)
         }
         if (current == deviceId) {
@@ -65,7 +65,7 @@ class LocalFloorController(private val clock: () -> Long = System::currentTimeMi
     fun release(channelId: String, deviceId: String): String? {
         val floor = floors.getOrPut(channelId) { ChannelFloor() }
         if (floor.holder != deviceId) return null
-        return promoteNext(channelId, floor, clock())
+        return promoteNext(floor, clock())
     }
 
     /** Called by the host on audio-activity heartbeat to renew the lease (§4). */
@@ -82,7 +82,7 @@ class LocalFloorController(private val clock: () -> Long = System::currentTimeMi
     fun onLeaseExpired(channelId: String): String? {
         val floor = floors[channelId] ?: return null
         if (floor.holder == null) return null
-        return promoteNext(channelId, floor, clock())
+        return promoteNext(floor, clock())
     }
 
     @Synchronized
@@ -92,7 +92,7 @@ class LocalFloorController(private val clock: () -> Long = System::currentTimeMi
         floors.entries.forEach { (channelId, floor) ->
             floor.queue.remove(deviceId)
             if (floor.holder == deviceId) {
-                updates[channelId] = promoteNext(channelId, floor, clock())
+                updates[channelId] = promoteNext(floor, clock())
             }
         }
         return updates
@@ -119,27 +119,35 @@ class LocalFloorController(private val clock: () -> Long = System::currentTimeMi
         )
     }
 
-    private fun grant(channelId: String, floor: ChannelFloor, deviceId: String, now: Long) {
+    private fun grant(floor: ChannelFloor, deviceId: String, now: Long) {
         floor.holder = deviceId
         floor.leaseExpiresAt = now + LEASE_TTL_MS
     }
 
-    private fun promoteNext(channelId: String, floor: ChannelFloor, now: Long): String? {
+    private fun promoteNext(floor: ChannelFloor, now: Long): String? {
         val previous = floor.holder
         floor.holder = null
         floor.leaseExpiresAt = 0
         val next = floor.queue.poll()
         if (next != null) {
-            grant(channelId, floor, next, now)
+            grant(floor, next, now)
         }
         return next
     }
 
-    private fun expireIfDue(floor: ChannelFloor, now: Long) {
-        // expiry handled by caller via onLeaseExpired; here we only need queue validity
+    /**
+     * Promote the holder when its lease has lapsed. The old body was an empty
+     * comment: `request()` called it and then still saw `floor.holder != null`,
+     * so a device that died without `floor.release` blocked the floor forever
+     * (new speakers were queued behind a ghost). `holders()` also filters by
+     * lease expiry, meaning media was silently dropped while nobody could take
+     * over. Expiring here makes `request`, `state` and `holders` agree.
+     */
+    private fun expireIfDue(floor: ChannelFloor, now: Long): String? {
         if (floor.holder != null && now > floor.leaseExpiresAt) {
-            // treat as expired; caller must call onLeaseExpired to promote
+            return promoteNext(floor, now)
         }
+        return null
     }
 
     private fun positionOf(floor: ChannelFloor, deviceId: String): Int {

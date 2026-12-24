@@ -22,7 +22,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,6 +87,8 @@ fun ActiveChannelScreen(
     val error by viewModel.lastError.collectAsState()
     val channelEnabled by viewModel.channelEnabled.collectAsState()
     val t = stTokens()
+    val diagContext = androidx.compose.ui.platform.LocalContext.current
+    var menuOpen by remember { mutableStateOf(false) }
 
     // Seed from the REAL grant state: starting at `false` and waiting for a
     // callback meant a device that had already granted RECORD_AUDIO still ran the
@@ -132,6 +140,52 @@ fun ActiveChannelScreen(
                     connected = connection == ConnectionState.ONLINE_CONNECTED || connection == ConnectionState.LOCAL_AVAILABLE,
                     degraded = connection == ConnectionState.DEGRADED || connection == ConnectionState.RECONNECTING,
                 )
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            Icons.Filled.MoreVert,
+                            contentDescription = "گزینه‌های کانال",
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = menuOpen,
+                        onDismissRequest = { menuOpen = false },
+                    ) {
+                        if (routeOptions.size > 1) {
+                            routeOptions.forEach { option ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            (if (option == route) "✓ " else "") +
+                                                "مسیر صدا: " + option.name.lowercase().replaceFirstChar { it.uppercase() },
+                                        )
+                                    },
+                                    onClick = { menuOpen = false; viewModel.setRoute(option) },
+                                )
+                            }
+                        }
+                        DropdownMenuItem(
+                            text = { Text("اطلاعات کانال و اعضا") },
+                            onClick = { menuOpen = false; onOpenSettings(channelId) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("چرخش کلیدها") },
+                            onClick = { menuOpen = false; viewModel.rotateEpoch() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("خروجی گزارش عیب‌یابی") },
+                            onClick = { menuOpen = false; com.securetalk.core.design.DiagExport.share(diagContext) },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("ترک کانال", color = t.txRed) },
+                            onClick = {
+                                menuOpen = false
+                                viewModel.leave()
+                                onLeave()
+                            },
+                        )
+                    }
+                }
             },
         )
 
@@ -208,20 +262,6 @@ fun ActiveChannelScreen(
             }
         }
 
-        // ---- audio route selector -----------------------------------------------------
-        Row(
-            Modifier.padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            routeOptions.forEach { option ->
-                FilterChip(
-                    selected = option == route,
-                    onClick = { viewModel.setRoute(option) },
-                    label = { Text(option.name.lowercase().replaceFirstChar { it.uppercase() }) },
-                )
-            }
-        }
-
         error?.let {
             Row(
                 Modifier
@@ -272,32 +312,10 @@ fun ActiveChannelScreen(
             )
         }
 
-        // ---- footer actions ------------------------------------------------------------
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StButton("چرخش کلیدها", viewModel::rotateEpoch, Modifier.weight(1f), style = StButtonStyle.Ghost, compact = true)
-            StButton("اطلاعات", { onOpenSettings(channelId) }, Modifier.weight(0.6f), style = StButtonStyle.Ghost, compact = true)
-            StButton("ترک کانال", {
-                viewModel.leave()
-                onLeave()
-            }, Modifier.weight(0.8f), style = StButtonStyle.Danger, compact = true)
-        }
-        // Diagnostic export: writes the full pipeline log (mic -> encode -> encrypt ->
-        // relay -> decrypt -> playback) to a text file and opens the share sheet.
-        val diagContext = androidx.compose.ui.platform.LocalContext.current
-        StButton(
-            "خروجی گزارش عیب‌یابی",
-            { com.securetalk.core.design.DiagExport.share(diagContext) },
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 4.dp),
-            style = StButtonStyle.Ghost,
-            compact = true,
-        )
+        // Everything else lives in the single overflow menu in the top bar:
+        // channel info, key rotation, audio route, diagnostics, leave. The talk
+        // screen now has ONE job — hold to speak — and nothing competes with it.
+        Spacer(Modifier.height(8.dp))
     }
 }
 private fun holderName(members: List<com.securetalk.core.common.model.Member>, holder: com.securetalk.core.common.model.DeviceId): String =

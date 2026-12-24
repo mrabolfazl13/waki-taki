@@ -36,17 +36,23 @@ class AppStartViewModel @Inject constructor(
     /** Live session, so screens can verify authentication without a round-trip. */
     val session: StateFlow<SessionInfo> = auth.session
 
+    /** Called after fresh login so a restart goes straight to Home. */
+    fun markOnboarded() {
+        viewModelScope.launch { settings.setOnboarded(true) }
+    }
+
     init {
         viewModelScope.launch {
             auth.restoreSession()
-            val onboarded = settings.settings.first().onboarded
+            val authenticated = auth.session.value.authenticated
+            // The connection mode (online / offline) is no longer a blocking
+            // onboarding screen: it lives on the Home connect hub, where "بدون
+            // اینترنت؟" is always one tap away. An authenticated session therefore
+            // always lands straight on Home, skipping the old mode-select detour.
+            if (authenticated) settings.setOnboarded(true)
             _startDestination.value = when {
-                // Logged in and already past onboarding -> straight to the app.
-                auth.session.value.authenticated && onboarded -> "home"
-                // Logged in but never picked a mode (e.g. killed mid-onboarding):
-                // resume at the mode step instead of asking for credentials again.
-                auth.session.value.authenticated -> "onboarding/mode"
-                onboarded -> "auth/login"
+                authenticated -> "home"
+                settings.settings.first().onboarded -> "auth/login"
                 else -> "onboarding/welcome"
             }
         }

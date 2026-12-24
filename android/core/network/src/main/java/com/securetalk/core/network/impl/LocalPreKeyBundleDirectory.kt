@@ -7,6 +7,9 @@ import com.securetalk.core.common.domain.CommunicationTransport
 import com.securetalk.core.common.protocol.WsCommand
 import com.securetalk.core.common.protocol.WsEvent
 import com.securetalk.core.security.session.PreKeyBundleDirectory
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
@@ -44,26 +47,43 @@ class LocalPreKeyBundleDirectory(
             )
         }
         val requestId = UUID.randomUUID().toString()
-        val sent = transport.send(WsCommand.BundleRequest(requestId, deviceId))
-        if (sent.isFailure) {
-            DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: request send failed")
-            return Result.failure(IllegalStateException("Bundle request failed: ${sent.exceptionOrNull()?.message}"))
-        }
-        val offer = withTimeoutOrNull(OFFER_TIMEOUT_MS) {
-            transport.events.first { event ->
-                event is WsEvent.BundleOffer && event.requestId == requestId
+        // Subscribe BEFORE sending. `transport.events` is a SharedFlow with
+        // replay=0: the local host answers a bundle request over loopback in
+        // well under a millisecond, so starting `first {}` after `send()` could
+        // miss the BundleOffer entirely and time out after 4 s — no prekey
+        // bundle -> 0 pairwise sessions -> 0 sender-key envelopes -> silence.
+        return coroutineScope {
+            val waiter = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeoutOrNull(OFFER_TIMEOUT_MS) {
+                    transport.events.first { event ->
+                        event is WsEvent.BundleOffer && event.requestId == requestId
+                    }
+                } as? WsEvent.BundleOffer
             }
-        } as? WsEvent.BundleOffer
-        if (offer == null) {
-            DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: TIMEOUT after ${OFFER_TIMEOUT_MS}ms")
-            return Result.failure(IllegalStateException("No bundle offer for $deviceId within ${OFFER_TIMEOUT_MS} ms"))
+            val sent = transport.send(WsCommand.BundleRequest(requestId, deviceId))
+            if (sent.isFailure) {
+                waiter.cancel()
+                DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: request send failed")
+                return@coroutineScope Result.failure(
+                    IllegalStateException("Bundle request failed: ${sent.exceptionOrNull()?.message}"),
+                )
+            }
+            val offer = waiter.await()
+            if (offer == null) {
+                DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: TIMEOUT after ${OFFER_TIMEOUT_MS}ms")
+                return@coroutineScope Result.failure(
+                    IllegalStateException("No bundle offer for $deviceId within ${OFFER_TIMEOUT_MS} ms"),
+                )
+            }
+            if (!offer.found || offer.bundle == null) {
+                DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: host says NOT PUBLISHED")
+                return@coroutineScope Result.failure(
+                    IllegalStateException("Peer $deviceId has not published a prekey bundle"),
+                )
+            }
+            DiagLog.i(TAG, "bundleFor ${deviceId.value.take(8)}: OK")
+            Result.success(offer.bundle)
         }
-        if (!offer.found || offer.bundle == null) {
-            DiagLog.e(TAG, "bundleFor ${deviceId.value.take(8)}: host says NOT PUBLISHED")
-            return Result.failure(IllegalStateException("Peer $deviceId has not published a prekey bundle"))
-        }
-        DiagLog.i(TAG, "bundleFor ${deviceId.value.take(8)}: OK")
-        return Result.success(offer.bundle)
     }
 
     private companion object {

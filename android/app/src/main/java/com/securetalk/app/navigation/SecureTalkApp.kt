@@ -161,8 +161,14 @@ fun SecureTalkApp(
             )
         }
         composable(Routes.DEVICE_VERIFY) {
+            // No mode-select detour: login -> device verification -> the single
+            // Connect Hub. Online is the default; "بدون اینترنت؟" on Home leads
+            // to the offline host/join flow in one tap.
             DeviceVerificationScreen(
-                onDone = { navController.navigate(Routes.MODE_SELECT) { popUpTo(0) } },
+                onDone = {
+                    appStart.markOnboarded()
+                    navController.navigate(Routes.HOME) { popUpTo(0) }
+                },
             )
         }
 
@@ -196,9 +202,13 @@ fun SecureTalkApp(
                 onOpenChannel = { id, name ->
                     navController.navigate("channel/$id?name=" + android.net.Uri.encode(name))
                 },
-                onGoChannels = { navController.navigate(Routes.CREATE_CHANNEL) },
+                onCreateChannel = { navController.navigate(Routes.CREATE_CHANNEL) },
+                onJoinChannel = { navController.navigate(Routes.JOIN_CHANNEL) },
                 onGoLocalNetwork = { navController.navigate(Routes.HOST_SETUP) },
                 onGoSettings = { navController.navigate(Routes.SETTINGS) },
+                onGoDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
+                onGoSecurity = { navController.navigate(Routes.SECURITY) },
+                onGoDevices = { navController.navigate(Routes.DEVICES) },
             )
         }
 

@@ -699,6 +699,12 @@ class LocalHostServer(
             return
         }
 
+        // Renew the lease on every authorized media packet (§4 audio-activity
+        // heartbeat). Without this, a continuous transmission lasting longer
+        // than LEASE_TTL_MS lost its floor mid-sentence even though the speaker
+        // was actively talking, and the host stopped relaying at 60 s.
+        heldChannels.filter { it in reachable }.forEach { floor.renewLease(it, senderId) }
+
         val deliverable = reachable.toSet()
         val recipients = sessions.entries
             .filter { it.key != senderId }

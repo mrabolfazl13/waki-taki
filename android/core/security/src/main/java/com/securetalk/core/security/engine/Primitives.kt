@@ -45,6 +45,13 @@ class ReplayWindow(private val windowSize: Int = 128) {
     private var highest: Long = -1
     private val seen = HashSet<Long>()
 
+    /** Non-mutating check of whether [sequence] would be accepted. */
+    fun wouldAccept(sequence: Long): Boolean = when {
+        sequence > highest -> true
+        sequence <= highest - windowSize -> false
+        else -> !seen.contains(sequence)
+    }
+
     /** Returns true if [sequence] is new (and marks it seen); false for replays. */
     fun accept(sequence: Long): Boolean {
         if (sequence > highest) {

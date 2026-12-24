@@ -588,3 +588,21 @@ Three field-diagnosis fixes:
   `media.rx`, `media.host.in`, `media.host.relay`, `media.host.dropped`) with a
   tumbling 1-second window and peak/s, dumped under "throughput" in the exported
   report — eliminating ambiguity from rate-limited sample lines.
+
+### T-6.A13 - UX from-scratch redesign & full audio-chain audit (v0.1.13)
+
+Radical simplification of the connect path plus a complete, documented audit
+of the audio pipeline (`docs/AUDIO_AUDIT.md`):
+
+- **UX**: login -> device verification -> single "Connect" Home (mode-select
+  screen removed from the flow). Home is single-purpose: the channel list with
+  large "ورود و صحبت" rows is the primary surface; "ساخت کانال" and "ورود با کد"
+  now route to distinct destinations (fixed navigation bug); one clear offline
+  entry; secondary actions collapsed into a single overflow menu. ActiveChannel
+  footer/chips moved into the same menu so PTT is the sole focus.
+- **Audio defects fixed**: A-1 JitterBuffer thread safety; A-2 ordered single
+  media consumer in SessionController; A-3 monotonic MediaCodec PTS; A-4
+  subscribe-before-send in LocalPreKeyBundleDirectory; A-5 replay window
+  consumed only after AEAD success; A-6 floor lease expiry + media-activity
+  renewal on the local host.
+- Tests: unit suite green; debug + release + Hilt compile green.

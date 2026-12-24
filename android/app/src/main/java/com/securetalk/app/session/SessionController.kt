@@ -15,6 +15,8 @@ import com.securetalk.core.database.dao.ChannelDao
 import com.securetalk.core.network.impl.AuthRepository
 import com.securetalk.core.security.group.EnvelopeTransport
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicReference
@@ -51,6 +53,19 @@ class SessionController @Inject constructor(
 ) {
 
     private val activeChannel = AtomicReference<ChannelId?>(null)
+
+    /**
+     * Media frames are decrypted and handed to playback through ONE ordered
+     * consumer. The previous code did `scope.launch { decryptMedia ... }` per
+     * packet on a multi-threaded dispatcher: at 50 fps, two adjacent packets
+     * could finish decryption in reverse order and enter the jitter buffer
+     * swapped, so Opus/AAC decoded garbled or stuttering audio even when every
+     * packet arrived. A single-consumer Channel preserves arrival order.
+     */
+    private val mediaQueue = Channel<WsEvent.MediaReceived>(
+        capacity = 256,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
 
     private var started = false
 
@@ -138,6 +153,13 @@ class SessionController @Inject constructor(
                     is WsEvent.RosterUpdated -> cacheRosterPeers(event.channelId.value, event.present)
                     else -> Unit
                 }
+            }
+        }
+
+        scope.launch {
+            // Single ordered media consumer (see [mediaQueue]).
+            for (event in mediaQueue) {
+                decryptAndSubmit(event)
             }
         }
 
@@ -236,6 +258,13 @@ class SessionController @Inject constructor(
     }
 
     private fun onMedia(event: WsEvent.MediaReceived) {
+        // Enqueue rather than launch: one consumer decrypts in arrival order.
+        if (!mediaQueue.trySend(event).isSuccess && DiagLog.shouldLog("sess_media_full", first = 3, every = 100)) {
+            DiagLog.w(TAG, "media queue full — dropping oldest (seq=${event.packet.sequence})")
+        }
+    }
+
+    private suspend fun decryptAndSubmit(event: WsEvent.MediaReceived) {
         val channelId = activeChannel.get()
         if (channelId == null) {
             if (DiagLog.shouldLog("sess_media_nochan", first = 3, every = 100)) {
@@ -243,18 +272,16 @@ class SessionController @Inject constructor(
             }
             return
         }
-        scope.launch {
-            groupKeyManager.decryptMedia(channelId, event.packet)
-                .onSuccess { decoded ->
-                    if (DiagLog.shouldLog("sess_media_ok", first = 3, every = 100)) {
-                        DiagLog.i(TAG, "media DECRYPTED seq=${event.packet.sequence} -> ${decoded.size}B, submitting to playback")
-                    }
-                    audioEngine.submitEncoded(channelId, decoded)
+        groupKeyManager.decryptMedia(channelId, event.packet)
+            .onSuccess { decoded ->
+                if (DiagLog.shouldLog("sess_media_ok", first = 3, every = 100)) {
+                    DiagLog.i(TAG, "media DECRYPTED seq=${event.packet.sequence} -> ${decoded.size}B, submitting to playback")
                 }
-                .onFailure {
-                    // stale epoch / replay / revoked sender: drop silently (§3.3)
-                }
-        }
+                audioEngine.submitEncoded(channelId, decoded)
+            }
+            .onFailure {
+                // stale epoch / replay / revoked sender: drop silently (§3.3)
+            }
     }
 
     private fun onChannelEvent(event: WsEvent.ChannelEvent) {
