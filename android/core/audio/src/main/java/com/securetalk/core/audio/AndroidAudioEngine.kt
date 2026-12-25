@@ -53,6 +53,7 @@ class AndroidAudioEngine(
 ) : AudioEngine {
 
     private val appContext = context.applicationContext
+    private val ownsEngineScope = scope == null
     private val engineScope = scope ?: CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val router = AudioRouter(audioManager)
@@ -628,7 +629,9 @@ class AndroidAudioEngine(
         unregisterRouter?.invoke()
         unregisterRouter = null
         jitterBuffers.clear()
-        engineScope.cancel()
+        // The application scope is shared with other singletons (T3-5); only a
+        // scope created by this engine (unit tests / standalone use) is cancelled.
+        if (ownsEngineScope) engineScope.cancel()
     }
 
     private companion object {

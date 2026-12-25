@@ -114,6 +114,10 @@ class LocalHostServer(
     /** Join requests waiting for the host operator's decision. */
     val pendingJoins: StateFlow<List<PendingJoin>> = _pendingJoins.asStateFlow()
 
+    private val _running = MutableStateFlow(false)
+    /** Real server state for UI that must not drift from [isRunning]. */
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
     @Volatile
     private var sharedChannels: List<ChannelListing> = emptyList()
 
@@ -170,6 +174,7 @@ class LocalHostServer(
             // CIO binds to the requested port; if taken, caller retries with 0
             boundPort = port
             startedAt.set(System.currentTimeMillis())
+            _running.value = true
             Result.success(port)
         } catch (e: Exception) {
             Result.failure(e)
@@ -188,6 +193,7 @@ class LocalHostServer(
         revokedMembers.clear()
         floor.reset()
         _pendingJoins.value = emptyList()
+        _running.value = false
     }
 
     val isRunning: Boolean get() = engine != null
@@ -196,10 +202,12 @@ class LocalHostServer(
         install(WebSockets)
         routing {
             get("/health") {
-                call.respondText(
-                    "{\"status\":\"ok\",\"role\":\"local_host\",\"uptime_ms\":${System.currentTimeMillis() - startedAt.get()}}",
-                    ContentType.Application.Json,
-                )
+                val body = buildJsonObject {
+                    put("status", "ok")
+                    put("role", "local_host")
+                    put("uptime_ms", System.currentTimeMillis() - startedAt.get())
+                }.toString()
+                call.respondText(body, ContentType.Application.Json)
             }
             get("/channels") {
                 val body = buildJsonArray {
@@ -221,7 +229,7 @@ class LocalHostServer(
             get("/channels/presence") {
                 val channelId = call.request.queryParameters["channel_id"].orEmpty()
                 if (channelId.isBlank()) {
-                    call.respondText("[]", ContentType.Application.Json)
+                    call.respondText(buildJsonArray {}.toString(), ContentType.Application.Json)
                     return@get
                 }
                 val body = buildJsonArray {
@@ -402,6 +410,15 @@ class LocalHostServer(
                 }
             }
 
+            "leave" -> {
+                // Explicit exit from a local group. Closing the socket used to be the
+                // only way out, which left the host showing a ghost peer and holding
+                // a floor lease for a device that was already gone.
+                val channelId = str("channel_id")
+                if (channelId.isBlank()) return
+                leaveChannel(senderId, channelId)
+            }
+
             "floor.override" -> {
                 // admin/priority: host operator device may override (kept permissive locally)
                 val channelId = str("channel_id")
@@ -515,12 +532,42 @@ class LocalHostServer(
 
     /** Host operator leaves [channelId] (stops hosting / closes the channel). */
     fun leaveAsHost(channelId: String) {
-        hostChannels.remove(channelId)
+        val wasHost = hostChannels.remove(channelId)
         deviceChannels[ownDeviceId]?.remove(channelId)
         floor.onDeviceLeft(ownDeviceId).forEach { (id, _) ->
             scope.launch { broadcastToChannel(id, floorEventJson(id, "idle", null)) }
         }
-        publishRoster(channelId)
+        if (wasHost) {
+            // Guests must not be left on a dead PTT screen when the host closes the
+            // group: tell them explicitly so they return to the offline hub with a
+            // clear Persian notice (T3-2).
+            scope.launch {
+                broadcastToChannel(channelId, channelEventJson(channelId, "channel_closed", "میزبان گروه را بست"))
+                publishRoster(channelId)
+            }
+        } else {
+            publishRoster(channelId)
+        }
+    }
+
+    /**
+     * A guest explicitly left [channelId] (`leave` WS frame, T3-2). Remove its
+     * membership, release any floor lease it held and refresh everyone's roster
+     * so the host UI stops showing a ghost member.
+     */
+    private fun leaveChannel(deviceId: String, channelId: String) {
+        val isSelfHost = ownDeviceId.isNotBlank() && deviceId == ownDeviceId
+        val removed = deviceChannels[deviceId]?.remove(channelId) == true
+        if (!removed && !(isSelfHost && hostChannels.contains(channelId))) return
+        if (isSelfHost) hostChannels.remove(channelId)
+        floor.onDeviceLeft(deviceId).forEach { (id, _) ->
+            scope.launch { broadcastAll(floorEventJson(id, "idle", null)) }
+        }
+        val name = deviceNames[deviceId] ?: "عضو"
+        scope.launch {
+            broadcastToChannel(channelId, channelEventJson(channelId, "member_left", name, deviceId))
+            publishRoster(channelId)
+        }
     }
 
     /** Channels this host device currently takes part in. */

@@ -652,3 +652,13 @@ fetch & pick channel -> wait approval -> dumped back to online Home). Replaced w
 - minor += ۵ فیچر (پیش‌گرم میک هنگام press، VAD ADPCM ۴ بایتی، قرص مسیر صدا، haptic کف، keepScreenOn) → `0.6.0` به `0.11.0`.
 - فنی: T2-1 (SET NX EX 600 اتمیک + کش ۱۵۰ms کف)، T2-2 (`channel_conns` + صف خروجی DROP_OLDEST maxsize=16 و sender task اختصاصی)، T2-3 (IdentityHashMap کش HKDF).
 - تست: بک‌اند 68/1 سبز؛ تست‌های واحد اندروید و assembleRelease/bundleRelease امضاشده.
+
+
+## 0.16.0 (versionCode 19) — فاز ۳ (ساختار + تجربهٔ آفلاین مکمل) — 2026-12-25
+- minor += ۵ فیچر (T3-1..T3-5) → `0.11.0` به `0.16.0`.
+- T3-1: حذف `ModeHolder` و `resetToOnlineRouting`؛ `ConnectionMonitor.linkMode` تنها مرجع حالت آنلاین/آفلاین در ترانسپورت، نشست امن، حضور، مدیر کانال و `SessionController`.
+- T3-2: `WsCommand.Leave` + هندلر `leave` سرور محلی و `leaveChannel` (حذف عضو، آزادسازی کف، `member_left`، `channel.event=channel_closed` در `leaveAsHost`). توقف گروه در هاب صریحاً leave می‌فرستد و سرویس/ترانسپورت/کف را می‌بندد؛ اخراج یا بسته‌شدن گروه در `ChannelViewModel` پخش/ضبط را متوقف و با `onKicked` کاربر را با پیام فارسی به هاب بازمی‌گرداند.
+- T3-3: دیالوگ QR دعوت میزبان + شمار اعضای متصل در نوار بالای `ActiveChannelScreen`؛ جستجوی خودکار هر ۱۰ ثانیه در حالت Idle با چرخنده؛ بنر زرد نبود وای‌فای/هات‌اسپات با دکمهٔ تنظیمات وای‌فای.
+- T3-4: `LocalNetworkViewModel.kt` مستقل؛ حذف `HostSetupScreen`، `LocalJoinScreen`، `HotspotGuideScreen` و `ModeSelectScreen` (و مسیرهای `MODE_SELECT`/`HOTSPOT_GUIDE`)؛ حفظ `Routes.HOST_SETUP`/`Routes.LOCAL_JOIN` روی `OfflineHubScreen`.
+- T3-5: qualifier مشترک `@ApplicationScope` (`core:common`) و تزریق به موتور صدا، کنترلر PTT، مانیتور اتصال؛ عدم لغو scope مشترک در `release()/cancel()`؛ JSON سرور محلی با `buildJsonObject/buildJsonArray`؛ حذف `runBlocking` از `baseUrl` با آینهٔ SharedPreferences و همگام‌سازی DataStore؛ URL پویا برای REST (Interceptor) و WS (provider) بدون ری‌استارت.
+- تست: `./gradlew test` سبز؛ `:app:compileDebugKotlin` سبز.

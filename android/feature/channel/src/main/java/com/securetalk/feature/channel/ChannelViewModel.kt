@@ -21,6 +21,9 @@ import com.securetalk.core.common.model.ConnectionState
 import com.securetalk.core.common.model.DeviceId
 import com.securetalk.core.common.model.FloorState
 import com.securetalk.core.common.model.Member
+import com.securetalk.core.common.protocol.WsCommand
+import com.securetalk.core.common.protocol.WsEvent
+import com.securetalk.core.network.impl.QrPayload
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,6 +46,7 @@ class ChannelViewModel @Inject constructor(
     private val groupKeyManager: GroupKeyManager,
     private val localHostServer: LocalHostServer,
     private val transport: CommunicationTransport,
+    @com.securetalk.core.common.di.ApplicationScope
     private val appScope: kotlinx.coroutines.CoroutineScope,
 ) : ViewModel() {
 
@@ -62,6 +66,69 @@ class ChannelViewModel @Inject constructor(
 
     private val _activeChannelId = MutableStateFlow<ChannelId?>(null)
     val activeChannelId: StateFlow<ChannelId?> = _activeChannelId.asStateFlow()
+
+    /** Real LocalHostServer state: the in-chat QR button appears only while hosting. */
+    val hostRunning: StateFlow<Boolean> = localHostServer.running
+
+    private val _forcedExit = MutableStateFlow<String?>(null)
+    /** Set when the host revokes us or closes the group; UI shows it and returns to hub. */
+    val forcedExit: StateFlow<String?> = _forcedExit.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            transport.events.collect { event ->
+                when (event) {
+                    is WsEvent.MemberRevoked -> {
+                        if (event.channelId == _activeChannelId.value) {
+                            handleForcedExit("میزبان شما را از گروه خارج کرد")
+                        }
+                    }
+                    is WsEvent.ChannelEvent -> {
+                        if (event.channelId == _activeChannelId.value &&
+                            event.kind == WsEvent.ChannelEventKind.CHANNEL_CLOSED
+                        ) {
+                            handleForcedExit("میزبان گروه را بست و شما را از گروه خارج کرد")
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    private suspend fun handleForcedExit(message: String) {
+        val id = _activeChannelId.value ?: return
+        DiagLog.i("Channel", "forced exit channel=${id.value}: $message")
+        runCatching { ptt.release() }
+        runCatching { audioEngine.cancelPrewarm() }
+        runCatching { audioEngine.stopCapture() }
+        runCatching { audioEngine.stopPlayback() }
+        runCatching { transport.setActiveChannel(null) }
+        runCatching { presence.setActiveChannel(null) }
+        runCatching { channelManager.leaveChannel(id) }
+        _activeChannelId.value = null
+        _forcedExit.value = message
+    }
+
+    fun consumeForcedExit() {
+        _forcedExit.value = null
+    }
+
+    /** Invite QR for this hosted local channel (same payload format as the hub). */
+    fun inviteQrPayload(channelId: String, channelName: String): String {
+        val ep = localHostServer.localEndpoint()
+        return QrPayload.encode(
+            code = channelId.take(8).uppercase(),
+            channelId = channelId,
+            channelName = channelName,
+            host = ep?.address,
+            port = ep?.port ?: localHostServer.boundPort.takeIf { it > 0 } ?: LocalHostServer.NSD_FALLBACK_PORT,
+            hostName = ep?.hostName ?: "WakiTaki",
+        )
+    }
+
+    /** Number of currently connected members in [channelId] (host included). */
+    fun connectedCount(channelId: String): Int = localHostServer.present(channelId).size
 
     /**
      * Join requests waiting on THIS phone's local host for the current channel.
@@ -113,9 +180,16 @@ class ChannelViewModel @Inject constructor(
     fun leave() {
         viewModelScope.launch {
             val id = _activeChannelId.value ?: return@launch
-            ptt.release()
-            presence.setActiveChannel(null)
-            channelManager.leaveChannel(id)
+            runCatching { ptt.release() }
+            runCatching { audioEngine.cancelPrewarm() }
+            runCatching { audioEngine.stopCapture() }
+            runCatching { audioEngine.stopPlayback() }
+            // Explicit leave frame: online the backend drops membership; offline the
+            // host drops us from the roster and releases any floor lease (T3-2).
+            runCatching { transport.send(WsCommand.Leave(id)) }
+            runCatching { transport.setActiveChannel(null) }
+            runCatching { presence.setActiveChannel(null) }
+            runCatching { channelManager.leaveChannel(id) }
             _activeChannelId.value = null
         }
     }
@@ -205,7 +279,14 @@ class ChannelViewModel @Inject constructor(
         // orphan scope, and viewModelScope is already cancelled here).
         appScope.launch {
             runCatching { ptt.release() }
+            runCatching { audioEngine.cancelPrewarm() }
+            runCatching { audioEngine.stopCapture() }
             runCatching { audioEngine.stopPlayback() }
+            _activeChannelId.value?.let { id ->
+                runCatching { transport.send(WsCommand.Leave(id)) }
+                runCatching { transport.setActiveChannel(null) }
+            }
+            runCatching { presence.setActiveChannel(null) }
         }
         super.onCleared()
     }

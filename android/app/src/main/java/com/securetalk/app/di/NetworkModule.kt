@@ -3,6 +3,7 @@ package com.securetalk.app.di
 import android.content.Context
 import androidx.core.content.edit
 import com.jakewharton.retrofit2.converter.kotlinx.serialization.asConverterFactory
+import com.securetalk.core.common.di.ApplicationScope
 import com.securetalk.core.common.domain.ChannelManager
 import com.securetalk.core.common.domain.CommunicationTransport
 import com.securetalk.core.common.domain.ConnectionMonitor
@@ -44,26 +45,23 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import java.util.concurrent.TimeUnit
+import javax.inject.Provider
 import javax.inject.Qualifier
 import javax.inject.Singleton
 
 @Qualifier annotation class OnlineTransportQualifier
 @Qualifier annotation class LocalTransportQualifier
-
-/** Tracks the active communication mode — updated by [SessionController] from ConnectionMonitor. */
-@Singleton
-class ModeHolder {
-    @Volatile var useLocal: Boolean = false
-}
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -86,11 +84,8 @@ object AppModule {
 
     @Provides
     @Singleton
+    @ApplicationScope
     fun appScope(): CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-
-    @Provides
-    @Singleton
-    fun modeHolder(): ModeHolder = ModeHolder()
 
     // ---- crypto / identity ----------------------------------------------------------------
 
@@ -170,11 +165,20 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun baseUrl(settingsRepository: com.securetalk.core.database.data.SettingsRepository): BaseUrl {
-        val configured = kotlinx.coroutines.runBlocking {
-            settingsRepository.settings.first().apiBaseUrl
+    fun baseUrl(
+        settingsRepository: com.securetalk.core.database.data.SettingsRepository,
+        @ApplicationScope scope: CoroutineScope,
+    ): BaseUrl {
+        // No runBlocking on app start (T3-5): read the mirror SharedPreferences
+        // synchronously, then keep it in sync from DataStore for runtime changes.
+        val base = BaseUrl(normalizeApiOrigin(settingsRepository.currentApiBaseUrlSync()))
+        scope.launch {
+            settingsRepository.settings
+                .map { it.apiBaseUrl }
+                .distinctUntilChanged()
+                .collect { base.value = normalizeApiOrigin(it) }
         }
-        return BaseUrl(normalizeApiOrigin(configured))
+        return base
     }
 
     /** Accept both legacy ".../api/v1" values and plain origins; always end in '/'. */
@@ -190,10 +194,22 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun restApi(baseUrl: BaseUrl, tokens: TokenManager, scope: CoroutineScope): SecureTalkApi {
+    fun restApi(baseUrl: BaseUrl, tokens: TokenManager): SecureTalkApi {
         val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
         // BaseUrl now holds the server origin; the versioned REST prefix is placed here.
         val restBaseUrl = baseUrl.value.trimEnd('/') + "/api/v1/"
+        // Runtime server URL changes (settings) rewrite only scheme/host/port of
+        // every REST request, so no restart and no Retrofit rebuild is needed.
+        val dynamicHost = okhttp3.Interceptor { chain ->
+            val request = chain.request()
+            val target = normalizeApiOrigin(baseUrl.value).toHttpUrl()
+            val rewritten = request.url.newBuilder()
+                .scheme(target.scheme)
+                .host(target.host)
+                .port(target.port)
+                .build()
+            chain.proceed(request.newBuilder().url(rewritten).build())
+        }
         // Retrofit uses its own client with auth headers; token refresh reuses a bare client
         // to avoid a circular construction between Retrofit and OkHttpClient.
         // The authenticator resolves the api lazily (set right after retrofit.create)
@@ -203,6 +219,7 @@ object AppModule {
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .addInterceptor(AuthInterceptor(tokens))
+            .addInterceptor(dynamicHost)
             .authenticator(
                 com.securetalk.core.network.auth.TokenAuthenticator(tokens) { refresh ->
                     val api = apiRef.get()
@@ -242,8 +259,8 @@ object AppModule {
             .build()
         val api = retrofit.create(SecureTalkApi::class.java)
         apiRef.set(api)
-        // keep baseUrl switchable: recreate is avoided by only supporting runtime change
-        // through app restart (documented); transports read BaseUrl at connect time.
+        // Keep baseUrl switchable: dynamicHost rewrites the origin per request,
+        // and OnlineTransport reads the provider on every connect/reconnect.
         return api
     }
 
@@ -260,19 +277,19 @@ object AppModule {
     @OnlineTransportQualifier
     fun onlineTransport(
         wsClient: OkHttpClient,
-        scope: CoroutineScope,
+        @ApplicationScope scope: CoroutineScope,
         tokens: TokenManager,
         api: SecureTalkApi,
         baseUrl: BaseUrl,
         own: OwnDeviceId,
-    ): OnlineTransport = OnlineTransport(wsClient, scope, api, tokens, baseUrl.value, own.value)
+    ): OnlineTransport = OnlineTransport(wsClient, scope, api, tokens, { baseUrl.value }, own.value)
 
     @Provides
     @Singleton
     @LocalTransportQualifier
     fun localTransport(
         wsClient: OkHttpClient,
-        scope: CoroutineScope,
+        @ApplicationScope scope: CoroutineScope,
         tokens: TokenManager,
         own: OwnDeviceId,
     ): LocalTransport = LocalTransport(wsClient, scope, tokens, deviceId = own.value)
@@ -285,10 +302,10 @@ object AppModule {
     @Provides
     @Singleton
     fun communicationTransport(
-        scope: CoroutineScope,
+        @ApplicationScope scope: CoroutineScope,
         @OnlineTransportQualifier online: OnlineTransport,
         @LocalTransportQualifier local: LocalTransport,
-        mode: ModeHolder,
+        monitor: Provider<ConnectionMonitor>,
     ): CommunicationTransport {
         val merged = MutableSharedFlow<WsEvent>(replay = 0, extraBufferCapacity = 256)
         online.events.onEach { merged.emit(it) }.launchIn(scope)
@@ -303,7 +320,7 @@ object AppModule {
         // stay DISCONNECTED (or CONNECTED) while the real socket said otherwise —
         // the UI badge lied and, worse, code that inspected `state` bailed out.
         fun syncState() {
-            mergedState.value = if (mode.useLocal) local.state.value else online.state.value
+            mergedState.value = if (monitor.get().linkMode.value == com.securetalk.core.common.domain.LinkMode.LOCAL) local.state.value else online.state.value
         }
         online.state.onEach { syncState() }.launchIn(scope)
         local.state.onEach { syncState() }.launchIn(scope)
@@ -311,7 +328,7 @@ object AppModule {
             override val events: MutableSharedFlow<WsEvent> = merged
             override val state: StateFlow<com.securetalk.core.common.model.TransportState> = mergedState
 
-            private val active: CommunicationTransport get() = if (mode.useLocal) local else online
+            private val active: CommunicationTransport get() = if (monitor.get().linkMode.value == com.securetalk.core.common.domain.LinkMode.LOCAL) local else online
 
             override suspend fun connect(): Result<Unit> = active.connect()
             override suspend fun disconnect() {
@@ -347,7 +364,7 @@ object AppModule {
         identity: DeviceIdentityManager,
         auth: AuthRepository,
         @LocalTransportQualifier localTransport: LocalTransport,
-        mode: ModeHolder,
+        monitor: Provider<ConnectionMonitor>,
     ): SecureSessionManager {
         // OFFLINE the REST key directory cannot answer (no internet), so pairwise
         // sessions were never created, no sender key was distributed and every
@@ -364,7 +381,7 @@ object AppModule {
         val localBundles = com.securetalk.core.network.impl.LocalPreKeyBundleDirectory(localTransport)
         val directory = object : com.securetalk.core.security.session.PreKeyBundleDirectory {
             override suspend fun bundleFor(deviceId: com.securetalk.core.common.model.DeviceId): Result<com.securetalk.core.common.model.PreKeyBundleData?> =
-                if (mode.useLocal) localBundles.bundleFor(deviceId) else auth.bundleFor(deviceId)
+                if (monitor.get().linkMode.value == com.securetalk.core.common.domain.LinkMode.LOCAL) localBundles.bundleFor(deviceId) else auth.bundleFor(deviceId)
         }
         return SecureSessionManagerImpl(engine, identity, directory)
     }
@@ -376,7 +393,7 @@ object AppModule {
     @Provides
     @Singleton
     fun localHostServer(
-        scope: CoroutineScope,
+        @ApplicationScope scope: CoroutineScope,
         own: OwnDeviceId,
     ): com.securetalk.core.network.localhost.LocalHostServer =
         com.securetalk.core.network.localhost.LocalHostServer(
@@ -394,15 +411,18 @@ object AppModule {
         sessions: SecureSessionManager,
         nsd: NsdDiscovery,
         settings: com.securetalk.core.database.data.SettingsRepository,
-        scope: CoroutineScope,
+        @ApplicationScope scope: CoroutineScope,
     ): ConnectionMonitor = ConnectionMonitorImpl(context, online, local, sessions, nsd, settings, scope)
 
     // ---- audio -----------------------------------------------------------------------------
 
     @Provides
     @Singleton
-    fun audioEngine(@ApplicationContext context: Context): com.securetalk.core.common.domain.AudioEngine =
-        com.securetalk.core.audio.AndroidAudioEngine(context).also { it.start() }
+    fun audioEngine(
+        @ApplicationContext context: Context,
+        @ApplicationScope scope: CoroutineScope,
+    ): com.securetalk.core.common.domain.AudioEngine =
+        com.securetalk.core.audio.AndroidAudioEngine(context, scope).also { it.start() }
 
     // ---- channel layer ----------------------------------------------------------------------
 
@@ -444,9 +464,9 @@ object AppModule {
     fun channelManager(
         online: ChannelManagerImpl,
         local: LocalChannelManager,
-        mode: ModeHolder,
+        monitor: Provider<ConnectionMonitor>,
     ): ChannelManager = object : ChannelManager {
-        private val active: ChannelManager get() = if (mode.useLocal) local else online
+        private val active: ChannelManager get() = if (monitor.get().linkMode.value == com.securetalk.core.common.domain.LinkMode.LOCAL) local else online
         override val channels = kotlinx.coroutines.flow.merge(online.channels, local.channels)
         override suspend fun refresh() = active.refresh()
         override suspend fun createChannel(name: String) = active.createChannel(name)
@@ -477,12 +497,12 @@ object AppModule {
     fun envelopeTransport(
         api: SecureTalkApi,
         transport: CommunicationTransport,
-        mode: ModeHolder,
+        monitor: Provider<ConnectionMonitor>,
         own: OwnDeviceId,
     ): EnvelopeTransport = EnvelopeTransportImpl(
         api,
         transport,
-        isOnlineMode = { !mode.useLocal },
+        isOnlineMode = { monitor.get().linkMode.value != com.securetalk.core.common.domain.LinkMode.LOCAL },
         ownDeviceId = { own.value },
     )
 
@@ -501,7 +521,7 @@ object AppModule {
     fun presence(
         transport: CommunicationTransport,
         channelManager: ChannelManager,
-        scope: CoroutineScope,
+        @ApplicationScope scope: CoroutineScope,
     ): ParticipantPresence = PresenceManager(
         memberSource = { channelId -> channelManager.members(channelId).getOrDefault(emptyList()) },
         transport = transport,
@@ -515,10 +535,12 @@ object AppModule {
         audio: com.securetalk.core.common.domain.AudioEngine,
         keys: GroupKeyManager,
         own: OwnDeviceId,
+        @ApplicationScope scope: CoroutineScope,
     ): PushToTalkController = com.securetalk.core.common.domain.DefaultPushToTalkController(
         transport,
         audio,
         keys,
         com.securetalk.core.common.model.DeviceId(own.value),
+        scope = scope,
     )
 }

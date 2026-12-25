@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -46,7 +47,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.securetalk.core.common.model.ConnectionState
 import com.securetalk.core.common.model.FloorState
@@ -65,6 +68,7 @@ import com.securetalk.core.design.floorReasonFa
 import com.securetalk.core.design.labelFa
 import com.securetalk.core.design.OfflineBanner
 import com.securetalk.core.design.stTokens
+import com.securetalk.core.network.util.QrBitmap
 import com.securetalk.core.permissions.RequestPermissions
 
 /**
@@ -80,6 +84,7 @@ fun ActiveChannelScreen(
     onOpenSettings: (String) -> Unit = {},
     onStartPttService: () -> Unit = {},
     onStopPttService: () -> Unit = {},
+    onKicked: (String) -> Unit = {},
     viewModel: ChannelViewModel = hiltViewModel(),
 ) {
     val floorState by viewModel.floorState.collectAsState()
@@ -91,9 +96,22 @@ fun ActiveChannelScreen(
     val error by viewModel.lastError.collectAsState()
     val channelEnabled by viewModel.channelEnabled.collectAsState()
     val pendingLocalJoins by viewModel.pendingLocalJoins.collectAsState()
+    val hostRunning by viewModel.hostRunning.collectAsState()
+    val forcedExit by viewModel.forcedExit.collectAsState()
     val t = stTokens()
     val diagContext = androidx.compose.ui.platform.LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
+    var showHostQr by remember { mutableStateOf(false) }
+
+    // Revoked by the host / group closed: playback+capture already stopped in the
+    // ViewModel; show a clear Persian notice and auto-return to the offline hub.
+    LaunchedEffect(forcedExit) {
+        forcedExit?.let { message ->
+            viewModel.consumeForcedExit()
+            showHostQr = false
+            onKicked(message)
+        }
+    }
 
     // Seed from the REAL grant state: starting at `false` and waiting for a
     // callback meant a device that had already granted RECORD_AUDIO still ran the
@@ -169,6 +187,12 @@ fun ActiveChannelScreen(
                     connected = connection == ConnectionState.ONLINE_CONNECTED || connection == ConnectionState.LOCAL_AVAILABLE,
                     degraded = connection == ConnectionState.DEGRADED || connection == ConnectionState.RECONNECTING,
                 )
+                if (hostRunning) {
+                    // Host can show the invite QR without leaving the conversation (T3-3).
+                    TextButton(onClick = { showHostQr = true }) {
+                        Text("QR", color = t.emerald)
+                    }
+                }
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
                         Icon(
@@ -388,6 +412,46 @@ fun ActiveChannelScreen(
         // channel info, key rotation, audio route, diagnostics, leave. The talk
         // screen now has ONE job — hold to speak — and nothing competes with it.
         Spacer(Modifier.height(8.dp))
+    }
+
+    if (showHostQr && hostRunning) {
+        Dialog(onDismissRequest = { showHostQr = false }) {
+            var connectedCount by remember(channelId) { mutableStateOf(viewModel.connectedCount(channelId)) }
+            LaunchedEffect(channelId) {
+                while (true) {
+                    connectedCount = viewModel.connectedCount(channelId)
+                    kotlinx.coroutines.delay(2_000)
+                }
+            }
+            val qrBitmap = remember(channelId, channelName) {
+                QrBitmap.generate(viewModel.inviteQrPayload(channelId, channelName), 512)
+            }
+            StCard(Modifier.fillMaxWidth(), accent = t.emerald) {
+                Column(
+                    Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("دعوت به گروه آفلاین", style = MaterialTheme.typography.titleMedium, color = t.emerald)
+                    Text(channelName, style = MaterialTheme.typography.bodyMedium)
+                    Image(
+                        bitmap = qrBitmap.asImageBitmap(),
+                        contentDescription = "کد QR دعوت گروه آفلاین",
+                        modifier = Modifier.size(220.dp),
+                    )
+                    Text(
+                        "${connectedCount.faNum()} عضو متصل است",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = t.greyText,
+                    )
+                    Text(
+                        "برای بستن، بیرون کادر را لمس کنید",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = t.greyText,
+                    )
+                }
+            }
+        }
     }
 }
 private fun holderName(members: List<com.securetalk.core.common.model.Member>, holder: com.securetalk.core.common.model.DeviceId): String =

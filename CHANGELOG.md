@@ -1,6 +1,20 @@
 # WakiTaki — CHANGELOG
 
-**نسخهٔ فعلی: `0.11.0` (2026-12-25)**
+**نسخهٔ فعلی: `0.16.0` (2026-12-25)**
+
+## [0.16.0] — 2026-12-25
+
+**فاز ۳: یکپارچه‌سازی ساختار، حذف کد مرده و تجربهٔ آفلاین مکمل — ۵ فیچر (`minor: 11 → 16`)، `versionCode 19`**
+
+### فیچرها و اصلاحات ساختاری (۵ مورد)
+1. **T3-1 — منبع واحد حالت اتصال (`LinkMode`):** `ModeHolder` حذف شد و `ConnectionMonitor.linkMode: StateFlow<LinkMode>` تنها مرجع تشخیص آنلاین/آفلاین است. سوئیچ‌ها فقط با تأیید کاربر (`confirmSwitchToLocal` / `confirmSwitchToOnline`) انجام می‌شوند و همهٔ ترانسپورت‌ها، نشست امن، حضور و مدیر کانال از همان منبع می‌خوانند.
+2. **T3-2 — خروج واقعی و اخراج از گروه:** فریم `leave` در پروتکل WS و سرور محلی پیاده شد (`WsCommand.Leave`). «ترک گروه / توقف گروه» در هاب آفلاین صریحاً `leave` می‌فرستد، کف و پخش/ضبط را متوقف می‌کند، گروه‌های میزبانی را می‌بندد (`channel_closed` برای مهمان‌ها) و سرویس‌های محلی را می‌خواباند. اگر میزبان عضو را اخراج کند یا گروه را ببندد، کاربر با پیام فارسی روشن به هاب آفلاین بازگردانده می‌شود.
+3. **T3-3 — QR دعوت درون گفتگو و جستجوی زنده:** وقتی این گوشی میزبان است، دکمهٔ QR در نوار بالای صفحهٔ گفتگو همان `inviteQr` و شمار اعضای متصل را بدون خروج از PTT نشان می‌دهد. هاب آفلاین در حالت بیکار هر ۱۰ ثانیه جستجو را تازه می‌کند (چرخنده کنار «بازنگری») و اگر وای‌فای/هات‌اسپات فعال نباشد، بنر زرد با دکمهٔ «تنظیمات وای‌فای» نمایش می‌دهد.
+4. **T3-4 — حذف کد مرده و تفکیک ViewModel:** `LocalNetworkViewModel` به فایل مستقل منتقل شد؛ `HostSetupScreen`، `LocalJoinScreen`، `HotspotGuideScreen` و `ModeSelectScreen` (و مسیر `MODE_SELECT`/`HOTSPOT_GUIDE`) حذف شدند. ثابت‌های `Routes.HOST_SETUP` و `Routes.LOCAL_JOIN` حفظ شدند و هر دو به `OfflineHubScreen` می‌رسند.
+5. **T3-5 — Scope مشترک و URL سرور پویا:** `@ApplicationScope` مشترک به `AndroidAudioEngine`، `DefaultPushToTalkController` و `ConnectionMonitorImpl` تزریق شد و آن‌ها دیگر scope برنامه را در `release()/cancel()` لغو نمی‌کنند. `baseUrl` بدون `runBlocking` از SharedPreferences اولیه می‌خواند و با DataStore همگام می‌ماند؛ تغییر آدرس سرور از تنظیمات از طریق Interceptor اوکی‌اچ‌تی‌پی و provider وب‌سوکت بدون راه‌اندازی مجدد اعمال می‌شود. همهٔ JSON سرور محلی با `buildJsonObject/buildJsonArray` ساخته می‌شود.
+
+### تست‌ها
+- اندروید: `./gradlew test` موفق (`BUILD SUCCESSFUL`)؛ کامپایل `:app:compileDebugKotlin` سبز.
 
 ## [0.11.0] — 2026-12-25
 

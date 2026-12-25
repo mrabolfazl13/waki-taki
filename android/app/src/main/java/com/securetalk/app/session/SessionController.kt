@@ -1,12 +1,11 @@
 package com.securetalk.app.session
 
-import com.securetalk.app.di.ModeHolder
 import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.domain.AudioEngine
 import com.securetalk.core.common.domain.ChannelManager
 import com.securetalk.core.common.domain.ConnectionMonitor
-import com.securetalk.core.common.domain.ConnectionTransition
 import com.securetalk.core.common.domain.GroupKeyManager
+import com.securetalk.core.common.domain.LinkMode
 import com.securetalk.core.common.domain.ParticipantPresence
 import com.securetalk.core.common.model.ChannelId
 import com.securetalk.core.common.model.TransportState
@@ -25,7 +24,7 @@ import javax.inject.Singleton
 
 /**
  * Session glue started once at app start:
- *  1. ConnectionMonitor lifecycle + mode switch bookkeeping (ModeHolder, §8).
+ *  1. ConnectionMonitor lifecycle + link-mode observation (§8).
  *  2. Incoming pairwise sender-key envelopes -> GroupKeyManager.
  *  3. Incoming media.recv binary frames -> decrypt (epoch/sender/seq validation,
  *     replay window) -> AudioEngine playback.
@@ -41,7 +40,6 @@ class SessionController @Inject constructor(
     private val envelopeTransport: EnvelopeTransport,
     private val channelManager: ChannelManager,
     private val presence: ParticipantPresence,
-    private val modeHolder: ModeHolder,
     private val auth: AuthRepository,
     private val channelDao: ChannelDao,
     private val identity: com.securetalk.core.security.session.DeviceIdentityManager,
@@ -49,6 +47,7 @@ class SessionController @Inject constructor(
     private val localTransport: com.securetalk.core.network.transport.LocalTransport,
     private val settings: com.securetalk.core.database.data.SettingsRepository,
     private val localChannels: com.securetalk.core.network.impl.LocalChannelManager,
+    @com.securetalk.core.common.di.ApplicationScope
     private val scope: CoroutineScope,
 ) {
 
@@ -113,24 +112,10 @@ class SessionController @Inject constructor(
         }
 
         scope.launch {
-            monitor.transitions.collect { transition ->
-                when (transition) {
-                    is ConnectionTransition.Changed -> {
-                        // Only the explicit confirmSwitchTo* path emits this exact
-                        // pair after a user decision; passive probing never sets
-                        // LOCAL_AVAILABLE any more (§8: no silent downgrade).
-                        if (transition.to == ConnectionState_LOCAL_AVAILABLE &&
-                            transition.from == com.securetalk.core.common.model.ConnectionState.ONLINE_CONNECTED
-                        ) {
-                            modeHolder.useLocal = true
-                        } else if (transition.to == com.securetalk.core.common.model.ConnectionState.ONLINE_CONNECTED &&
-                            transition.from == ConnectionState_LOCAL_AVAILABLE
-                        ) {
-                            modeHolder.useLocal = false
-                        }
-                    }
-                    is ConnectionTransition.RequiresUserDecision -> Unit // UI decides
-                }
+            // Link mode lives only in ConnectionMonitor.linkMode: log switches so
+            // diagnostics show exactly when a transport was re-routed.
+            monitor.linkMode.collect { mode ->
+                DiagLog.i(TAG, "linkMode=$mode")
             }
         }
 
@@ -222,7 +207,7 @@ class SessionController @Inject constructor(
     private fun cacheRosterPeers(channelId: String, present: List<com.securetalk.core.common.protocol.PresentDevice>) {
         // Local-host rosters only: online member management must not be polluted
         // with synthetic "عضو محلی" rows.
-        if (!modeHolder.useLocal) return
+        if (monitor.linkMode.value != LinkMode.LOCAL) return
         val ids = present.map { it.deviceId.value }.filter { it.isNotBlank() }
         if (ids.isEmpty()) return
         DiagLog.i(TAG, "roster cache channel=$channelId devices=${ids.map { it.take(8) }}")
@@ -319,8 +304,5 @@ class SessionController @Inject constructor(
 
     private companion object {
         const val TAG = "Session"
-
-        // avoid importing ConnectionState name collision confusion
-        val ConnectionState_LOCAL_AVAILABLE = com.securetalk.core.common.model.ConnectionState.LOCAL_AVAILABLE
     }
 }

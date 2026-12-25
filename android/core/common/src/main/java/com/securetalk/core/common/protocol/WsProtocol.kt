@@ -32,6 +32,13 @@ sealed interface WsCommand {
         val requestId: String = "",
         val channelName: String = "",
     ) : WsCommand
+    /**
+     * Leaves [channelId] explicitly. Online the backend drops channel membership;
+     * offline this is what makes a guest DISAPPEAR from the host roster — before
+     * it existed, "leaving" a local group only closed the socket, so the host
+     * kept showing a stale peer (and kept a floor lease) until the app was killed.
+     */
+    data class Leave(val channelId: ChannelId) : WsCommand
     data class FloorRequest(val channelId: ChannelId) : WsCommand
     data class FloorRelease(val channelId: ChannelId) : WsCommand
     data class FloorOverride(val channelId: ChannelId) : WsCommand
@@ -135,7 +142,7 @@ sealed interface WsEvent {
         val found: Boolean,
         val bundle: PreKeyBundleData?,
     ) : WsEvent
-    enum class ChannelEventKind { MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED, EPOCH_ROTATED }
+    enum class ChannelEventKind { MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED, EPOCH_ROTATED, CHANNEL_CLOSED }
     data class ChannelEvent(val channelId: ChannelId, val kind: ChannelEventKind, val detail: String) : WsEvent
     /** Owner opened/closed PTT; local channel cache follows the server. */
     data class ChannelEnabled(val channelId: ChannelId, val enabled: Boolean) : WsEvent
@@ -160,6 +167,10 @@ object WsProtocol {
                     if (command.requestId.isNotBlank()) put("request_id", command.requestId)
                     if (command.channelName.isNotBlank()) put("channel_name", command.channelName)
                 }
+            }
+            is WsCommand.Leave -> {
+                type = "leave"
+                buildJsonObject { put("channel_id", command.channelId.value) }
             }
             is WsCommand.FloorRequest -> {
                 type = "floor.request"
@@ -335,6 +346,7 @@ object WsProtocol {
         "member_joined", "joined" -> WsEvent.ChannelEventKind.MEMBER_JOINED
         "member_left", "left" -> WsEvent.ChannelEventKind.MEMBER_LEFT
         "member_removed", "removed" -> WsEvent.ChannelEventKind.MEMBER_REMOVED
+        "channel_closed", "closed" -> WsEvent.ChannelEventKind.CHANNEL_CLOSED
         else -> WsEvent.ChannelEventKind.MEMBER_JOINED
     }
 

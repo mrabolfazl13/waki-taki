@@ -47,6 +47,7 @@ class DefaultPushToTalkController(
     scope: CoroutineScope? = null,
 ) : PushToTalkController {
 
+    private val ownsControllerScope = scope == null
     private val controllerScope = scope ?: CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     private val _floorState = MutableStateFlow<FloorState>(FloorState.Idle)
@@ -341,11 +342,18 @@ class DefaultPushToTalkController(
     override fun cancel() {
         pressGeneration++
         captureJob?.cancel()
+        captureJob = null
         queueJob?.cancel()
+        queueJob = null
         leaseJob?.cancel()
-        controllerScope.cancel()
+        leaseJob = null
+        // Never cancel the shared application scope injected by DI; only a scope
+        // this controller created itself is ours to cancel. The remote-floor
+        // mirror always runs on its own private scope.
+        if (ownsControllerScope) controllerScope.cancel()
         eventScope.cancel()
         _transmitting.value = false
+        _remoteSpeaker.value = null
         _floorState.value = FloorState.Idle
     }
 

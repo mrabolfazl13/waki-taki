@@ -42,9 +42,17 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setDisplayName(name: String) = context.settingsDataStore.edit { it[KEY_DISPLAY_NAME] = name }
-    suspend fun setApiBaseUrl(url: String) = context.settingsDataStore.edit {
-        it[KEY_API_BASE_URL] = normalizeServerUrl(url)
+    suspend fun setApiBaseUrl(url: String) {
+        val normalized = normalizeServerUrl(url)
+        // Mirror in plain SharedPreferences so the network layer can read the
+        // selected origin synchronously at startup without runBlocking (T3-5).
+        bootstrapPrefs.edit().putString(KEY_BOOTSTRAP_API_BASE_URL, normalized).apply()
+        context.settingsDataStore.edit { it[KEY_API_BASE_URL] = normalized }
     }
+
+    /** Synchronous initial read of the configured origin (default until set). */
+    fun currentApiBaseUrlSync(): String =
+        bootstrapPrefs.getString(KEY_BOOTSTRAP_API_BASE_URL, null) ?: Settings.DEFAULT_API_BASE_URL
     suspend fun setDefaultSpeaker(value: Boolean) = context.settingsDataStore.edit { it[KEY_DEFAULT_SPEAKER] = value }
     suspend fun setDiagnosticsEnabled(value: Boolean) = context.settingsDataStore.edit { it[KEY_DIAGNOSTICS] = value }
     suspend fun setOnboarded(value: Boolean) = context.settingsDataStore.edit { it[KEY_ONBOARDED] = value }
@@ -55,7 +63,13 @@ class SettingsRepository(private val context: Context) {
         it[KEY_LOCAL_PORT] = port
     }
 
-    suspend fun clear() = context.settingsDataStore.edit { it.clear() }
+    suspend fun clear() {
+        bootstrapPrefs.edit().clear().apply()
+        context.settingsDataStore.edit { it.clear() }
+    }
+
+    private val bootstrapPrefs = context.applicationContext
+        .getSharedPreferences("securetalk_bootstrap", Context.MODE_PRIVATE)
 
     companion object {
         /**
@@ -74,6 +88,7 @@ class SettingsRepository(private val context: Context) {
         }
 
         private val KEY_DISPLAY_NAME = stringPreferencesKey("display_name")
+        private const val KEY_BOOTSTRAP_API_BASE_URL = "api_base_url"
         val KEY_API_BASE_URL = stringPreferencesKey("api_base_url")
         val KEY_DEFAULT_SPEAKER = booleanPreferencesKey("default_speaker")
         val KEY_DIAGNOSTICS = booleanPreferencesKey("diagnostics_enabled")

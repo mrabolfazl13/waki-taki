@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import com.securetalk.core.common.domain.ConnectionMonitor
 import com.securetalk.core.common.domain.ConnectionTransition
+import com.securetalk.core.common.domain.LinkMode
 import com.securetalk.core.common.domain.SecureSessionManager
 import com.securetalk.core.common.model.ConnectionState
 import com.securetalk.core.common.model.LocalHostInfo
@@ -44,7 +45,7 @@ class ConnectionMonitorImpl(
     private val sessionManager: SecureSessionManager,
     private val nsd: NsdDiscovery,
     private val settings: com.securetalk.core.database.data.SettingsRepository,
-    private val scope: CoroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob()),
+    private val scope: CoroutineScope,
 ) : ConnectionMonitor {
 
     private val appContext = context.applicationContext
@@ -67,6 +68,9 @@ class ConnectionMonitorImpl(
     override fun dismissPendingDecision() {
         _pendingDecision.value = null
     }
+
+    private val _linkMode = MutableStateFlow(LinkMode.ONLINE)
+    override val linkMode: StateFlow<LinkMode> = _linkMode.asStateFlow()
 
     private val running = AtomicBoolean(false)
     private var mode: Mode = Mode.ONLINE
@@ -210,6 +214,7 @@ class ConnectionMonitorImpl(
             runCatching { settings.setLocalHost(host.address, host.port) }
             sessionManager.resetAll() // §3.4/§8: transport switch re-runs session establishment
             mode = Mode.LOCAL
+            _linkMode.value = LinkMode.LOCAL
             val result = localTransport.connect()
             setState(if (result.isSuccess) ConnectionState.LOCAL_AVAILABLE else ConnectionState.OFFLINE)
             _transitions.tryEmit(ConnectionTransition.Changed(ConnectionState.ONLINE_CONNECTED, ConnectionState.LOCAL_AVAILABLE))
@@ -224,6 +229,7 @@ class ConnectionMonitorImpl(
             localTransport.disconnect()
             sessionManager.resetAll()
             mode = Mode.ONLINE
+            _linkMode.value = LinkMode.ONLINE
             val result = onlineTransport.connect()
             setState(if (result.isSuccess) ConnectionState.ONLINE_CONNECTED else ConnectionState.RECONNECTING)
             _transitions.tryEmit(ConnectionTransition.Changed(ConnectionState.LOCAL_AVAILABLE, ConnectionState.ONLINE_CONNECTED))

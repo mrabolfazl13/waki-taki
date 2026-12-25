@@ -28,7 +28,6 @@ import javax.inject.Inject
 class AppStartViewModel @Inject constructor(
     private val auth: AuthRepository,
     private val settings: SettingsRepository,
-    private val modeHolder: com.securetalk.app.di.ModeHolder,
 ) : ViewModel() {
 
     private val _startDestination = MutableStateFlow<String?>(null)
@@ -36,11 +35,6 @@ class AppStartViewModel @Inject constructor(
 
     /** Live session, so screens can verify authentication without a round-trip. */
     val session: StateFlow<SessionInfo> = auth.session
-
-    /** Returning to Home from a local channel restores online routing for Home actions. */
-    fun resetToOnlineRouting() {
-        modeHolder.useLocal = false
-    }
 
     /** Called after fresh login so a restart goes straight to Home. */
     fun markOnboarded() {

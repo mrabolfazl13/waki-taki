@@ -31,11 +31,8 @@ import com.securetalk.feature.devices.DevicesScreen
 import com.securetalk.feature.diagnostics.DiagnosticsScreen
 import com.securetalk.feature.home.HomeScreen
 import com.securetalk.feature.local_network.OfflineHubScreen
-import com.securetalk.feature.local_network.HotspotGuideScreen
 import com.securetalk.feature.local_network.LocalHostService
-import com.securetalk.feature.local_network.LocalJoinScreen
 import com.securetalk.feature.members.MembersScreen
-import com.securetalk.feature.onboarding.ModeSelectScreen
 import com.securetalk.feature.onboarding.PermissionsScreen
 import com.securetalk.feature.onboarding.WelcomeScreen
 import com.securetalk.feature.security.KeyVerificationScreen
@@ -46,7 +43,6 @@ import com.securetalk.feature.settings.SettingsScreen
 object Routes {
     const val WELCOME = "onboarding/welcome"
     const val PERMISSIONS = "onboarding/permissions"
-    const val MODE_SELECT = "onboarding/mode"
     const val LOGIN = "auth/login"
     const val REGISTER = "auth/register"
     const val DEVICE_VERIFY = "auth/device"
@@ -58,7 +54,6 @@ object Routes {
     const val CHANNEL_SETTINGS = "channel/{channelId}/settings"
     const val MEMBERS = "channel/{channelId}/members"
     const val HOST_SETUP = "local/host"
-    const val HOTSPOT_GUIDE = "local/hotspot"
     const val LOCAL_JOIN = "local/join?payload={payload}"
 
     /** Builds the local-join route; an empty payload just opens the screen. */
@@ -132,21 +127,6 @@ fun SecureTalkApp(
             // has tokens to work with.
             PermissionsScreen(onGranted = { navController.navigate(Routes.LOGIN) })
         }
-        composable(Routes.MODE_SELECT) {
-            if (!authenticated) {
-                // Mode choice without a session is meaningless; send to login.
-                androidx.compose.runtime.LaunchedEffect(Unit) {
-                    navController.navigate(Routes.LOGIN) { popUpTo(0) }
-                }
-            } else {
-                ModeSelectScreen(
-                    onPickInternet = { navController.navigate(Routes.HOME) { popUpTo(0) } },
-                    onPickLocal = { navController.navigate(Routes.HOST_SETUP) },
-                    onSkip = { navController.navigate(Routes.HOME) { popUpTo(0) } },
-                )
-            }
-        }
-
         // ---- authentication (3) ----------------------------------------------------------
         composable(Routes.LOGIN) {
             LoginScreen(
@@ -260,7 +240,6 @@ fun SecureTalkApp(
                 channelName = name,
                 onLeave = {
                     PttSessionService.stop(context)
-                    appStart.resetToOnlineRouting()
                     navController.navigate(Routes.HOME) { popUpTo(Routes.HOME) }
                 },
                 onOpenSettings = { id ->
@@ -268,6 +247,15 @@ fun SecureTalkApp(
                 },
                 onStartPttService = { runCatching { PttSessionService.start(context) } },
                 onStopPttService = { runCatching { PttSessionService.stop(context) } },
+                onKicked = { message ->
+                    PttSessionService.stop(context)
+                    // Back to the offline hub in the local stack, carrying the reason.
+                    navController.navigate(Routes.HOST_SETUP) {
+                        popUpTo(Routes.HOME)
+                        launchSingleTop = true
+                    }
+                    navController.currentBackStackEntry?.savedStateHandle?.set("notice", message)
+                },
             )
         }
         composable(Routes.CHANNEL_SETTINGS) { entry ->
@@ -292,7 +280,10 @@ fun SecureTalkApp(
         }
 
         // ---- local network (3) ------------------------------------------------------------------
-        composable(Routes.HOST_SETUP) {
+        composable(Routes.HOST_SETUP) { entry ->
+            val notice by entry.savedStateHandle
+                .getStateFlow<String?>("notice", null)
+                .collectAsState()
             if (!authenticated) {
                 androidx.compose.runtime.LaunchedEffect(Unit) {
                     navController.navigate(Routes.LOGIN) { popUpTo(0) }
@@ -300,6 +291,7 @@ fun SecureTalkApp(
             } else {
                 OfflineHubScreen(
                     initialPayload = "",
+                    initialNotice = notice,
                     onBack = { navController.popBackStack() },
                     onStartService = { LocalHostService.start(context) },
                     onStopService = { LocalHostService.stop(context) },
@@ -312,9 +304,6 @@ fun SecureTalkApp(
                     },
                 )
             }
-        }
-        composable(Routes.HOTSPOT_GUIDE) {
-            HotspotGuideScreen(onBack = { navController.popBackStack() })
         }
         composable(
             Routes.LOCAL_JOIN,

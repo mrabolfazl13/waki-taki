@@ -172,10 +172,23 @@ sealed interface ConnectionTransition {
     ) : ConnectionTransition
 }
 
+/**
+ * Which link the app is currently talking over. Before this existed the mode was
+ * a private field inside the monitor PLUS a mutable flag on a separate
+ * `ModeHolder` that [SessionController] patched by pattern-matching transition
+ * pairs — two sources of truth that could disagree (and did: a failed local
+ * switch left `useLocal = true` with no local socket, so every send went to a
+ * dead transport). The monitor owns the truth now; everyone else observes it.
+ */
+enum class LinkMode { ONLINE, LOCAL }
+
 interface ConnectionMonitor {
     val state: StateFlow<ConnectionState>
     val transitions: Flow<ConnectionTransition>
     val localHosts: StateFlow<List<LocalHostInfo>>
+
+    /** Authoritative ONLINE/LOCAL switch. Only confirmSwitchToLocal/Online change it. */
+    val linkMode: StateFlow<LinkMode>
 
     /** §8: current unresolved decision the user must act on (internet lost, local hosts found). */
     val pendingDecision: StateFlow<ConnectionTransition.RequiresUserDecision?>

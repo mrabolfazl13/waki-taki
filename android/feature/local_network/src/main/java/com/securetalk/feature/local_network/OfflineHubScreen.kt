@@ -68,6 +68,7 @@ fun OfflineHubScreen(
     onStartService: () -> Unit,
     onStopService: () -> Unit,
     initialPayload: String = "",
+    initialNotice: String? = null,
     viewModel: LocalNetworkViewModel = hiltViewModel(),
 ) {
     val running by viewModel.hostRunning.collectAsState()
@@ -84,6 +85,8 @@ fun OfflineHubScreen(
     val quickHostId by viewModel.quickHostChannelId.collectAsState()
     val startingGroup by viewModel.startingGroup.collectAsState()
     val voiceChannel by viewModel.hostVoiceChannel.collectAsState()
+    val probing by viewModel.probing.collectAsState()
+    val hasLan by viewModel.hasLanAddress.collectAsState()
 
     val t = stTokens()
     val context = LocalContext.current
@@ -94,6 +97,7 @@ fun OfflineHubScreen(
     var showManage by rememberSaveable { mutableStateOf(false) }
     var newExtraName by rememberSaveable { mutableStateOf("") }
     var deepLinkHandled by rememberSaveable { mutableStateOf(false) }
+    var notice by rememberSaveable(initialNotice) { mutableStateOf(initialNotice) }
 
     // Deep-linked QR payload joins once without needing another tap.
     LaunchedEffect(initialPayload) {
@@ -114,6 +118,18 @@ fun OfflineHubScreen(
 
     // Discover nearby groups immediately on entering the screen.
     LaunchedEffect(Unit) { viewModel.probe() }
+
+    // Live search while the user is idle on the hub: re-probe every 10 s.
+    // LaunchedEffect is cancelled immediately when the screen is left or the
+    // join flow starts (status != Idle).
+    LaunchedEffect(status) {
+        if (status is LocalJoinStatus.Idle) {
+            while (true) {
+                delay(10_000)
+                viewModel.probe()
+            }
+        }
+    }
 
     val targetChannel = channels.firstOrNull { it.id.value == quickHostId }
         ?: channels.firstOrNull { it.isLocal }
@@ -161,6 +177,24 @@ fun OfflineHubScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp),
         ) {
+            notice?.let { msg ->
+                StCard(Modifier.fillMaxWidth(), accent = t.txRed) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            msg,
+                            color = t.txRed,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { notice = null }) { Text("بستن") }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+            }
             when {
                 // ---- HOSTING: QR + one-tap talk + inline approvals -------------------
                 running && targetChannel != null -> {
@@ -328,11 +362,12 @@ fun OfflineHubScreen(
 
                     Spacer(Modifier.height(16.dp))
                     StButton(
-                        "توقف گروه آفلاین",
+                        "ترک گروه / توقف گروه",
                         {
-                            onStopService()
-                            viewModel.stopHost()
-                            onBack()
+                            viewModel.stopHost {
+                                onStopService()
+                                onBack()
+                            }
                         },
                         Modifier.fillMaxWidth(),
                         style = StButtonStyle.Danger,
@@ -393,6 +428,38 @@ fun OfflineHubScreen(
 
                 // ---- IDLE: three choices on ONE screen --------------------------------
                 else -> {
+                    if (!hasLan) {
+                        StCard(Modifier.fillMaxWidth(), accent = t.amber) {
+                            Text(
+                                "به وای‌فای یا هات‌اسپات وصل نیستی — برای دیده‌شدن توسط بقیه اول وای‌فای را روشن کن",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = t.amber,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            StButton(
+                                "تنظیمات وای‌فای",
+                                {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(Settings.ACTION_WIFI_SETTINGS)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                        )
+                                    }.onFailure {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Settings.ACTION_SETTINGS)
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                            )
+                                        }
+                                    }
+                                },
+                                Modifier.fillMaxWidth(),
+                                style = StButtonStyle.Ghost,
+                                compact = true,
+                            )
+                        }
+                        Spacer(Modifier.height(12.dp))
+                    }
                     Text(
                         "بی‌سیم بدون اینترنت",
                         style = MaterialTheme.typography.headlineSmall,
@@ -433,7 +500,21 @@ fun OfflineHubScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Text("۲) پیوستن به گروه‌های نزدیک", style = MaterialTheme.typography.titleMedium)
-                            TextButton(onClick = { viewModel.probe() }) { Text("بازنگری") }
+                            TextButton(onClick = { viewModel.probe() }, enabled = !probing) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    if (probing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 2.dp,
+                                            color = t.teal,
+                                        )
+                                    }
+                                    Text("بازنگری")
+                                }
+                            }
                         }
                         Spacer(Modifier.height(6.dp))
                         if (hosts.isEmpty()) {

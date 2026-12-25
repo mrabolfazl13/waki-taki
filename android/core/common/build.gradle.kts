@@ -24,6 +24,7 @@ android {
 dependencies {
     api(libs.kotlinx.coroutines.core)
     api(libs.kotlinx.serialization.json)
+    api("javax.inject:javax.inject:1")
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
 }

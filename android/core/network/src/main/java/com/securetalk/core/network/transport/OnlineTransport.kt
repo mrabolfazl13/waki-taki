@@ -22,13 +22,9 @@ class OnlineTransport(
     scope: CoroutineScope,
     private val api: SecureTalkApi,
     private val tokens: TokenManager,
-    private var baseUrl: String,
+    private val baseUrl: () -> String,
     deviceId: String = "",
 ) : BaseWsTransport(client, scope, deviceId) {
-
-    fun updateBaseUrl(url: String) {
-        baseUrl = url
-    }
 
     override fun buildRequest(): Request {
         // No token yet (app opened on the login screen): do not open a socket that the
@@ -36,7 +32,8 @@ class OnlineTransport(
         val token = tokens.accessToken
         check(!token.isNullOrBlank()) { "no access token yet" }
         // baseUrl is the server origin (no /api/v1); append the WS path exactly once.
-        val httpUrl = baseUrl.trimEnd('/').toHttpUrl()
+        // Read on every connect/reconnect so a runtime server-URL change applies.
+        val httpUrl = baseUrl().trimEnd('/').toHttpUrl()
         val wsUrl = httpUrl.newBuilder()
             .scheme(if (httpUrl.scheme == "https") "wss" else "ws")
             .addPathSegment("api")
