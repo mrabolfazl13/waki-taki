@@ -646,3 +646,9 @@ fetch & pick channel -> wait approval -> dumped back to online Home). Replaced w
 - **P0 فنی:** T1-1 (`queuePosition > 0` + `JsonNull` در `LocalHostServer`)، T1-2 (بستن سوکت قبلی هنگام جایگزینی + `sessions.remove(deviceId, this)` محافظت‌شده + پاکسازی کامل `stop()` شامل `floor.reset()`)، T1-3 (`_pendingJoins.update` + سقف ۵۰ + ۱ join در ۲ ثانیه هر سوکت)، T1-4 (throttle لاگ امنیتی با Redis `SET NX EX 10` در بک‌اند).
 - **UX:** U1-1..U1-5 (فلش برگشت همهٔ صفحات فرعی، ورود مستقیم ساخت/پیوستن به PTT با `consumeJoinResult` و `transport.setActiveChannel` در `openChannel`، `Labels.kt` فارسی، بازخورد ذخیره/نرمال‌سازی URL/دیالوگ خروج امن، رفرش `ON_RESUME` خانه).
 - **تست:** بک‌اند `66 passed, 1 skipped` (۲ تست جدید `test_security_throttle.py`)؛ اندروید تست‌های جدید `press_denied_with_minus_one...`، ۳ تست جدید در `LocalHostServerRelayTest` و ۴ تست `SettingsUrlNormalizationTest` سبز.
+
+
+## 0.11.0 (versionCode 18) — فاز ۲ (کارایی + حس‌گذاری PTT) — 2026-12-25
+- minor += ۵ فیچر (پیش‌گرم میک هنگام press، VAD ADPCM ۴ بایتی، قرص مسیر صدا، haptic کف، keepScreenOn) → `0.6.0` به `0.11.0`.
+- فنی: T2-1 (SET NX EX 600 اتمیک + کش ۱۵۰ms کف)، T2-2 (`channel_conns` + صف خروجی DROP_OLDEST maxsize=16 و sender task اختصاصی)، T2-3 (IdentityHashMap کش HKDF).
+- تست: بک‌اند 68/1 سبز؛ تست‌های واحد اندروید و assembleRelease/bundleRelease امضاشده.

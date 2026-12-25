@@ -14,6 +14,34 @@ class ImaAdpcmCodecTest {
     private val codec = ImaAdpcmCodec()
 
     @Test
+    fun silence_packet_is_compact_and_next_speech_decodes_cleanly() {
+        val quiet = ShortArray(ImaAdpcmCodec.FRAME_SAMPLES) { (it % 7).toShort() }
+        val silence = codec.encodeSilence(quiet)
+        assertEquals(ImaAdpcmCodec.SILENCE_PACKET_BYTES, silence.size)
+        val decodedSilence = codec.decode(silence)
+        assertEquals(ImaAdpcmCodec.FRAME_SAMPLES, decodedSilence.size)
+        assertTrue(decodedSilence.all { it.toInt() == 0 })
+
+        // Frame independence: loud speech after compact silence must decode with
+        // full SNR, with zero state carried over from the silent frames.
+        val n = ImaAdpcmCodec.FRAME_SAMPLES
+        val loud = ShortArray(n) { i ->
+            (sin(2.0 * PI * 440.0 * i / ImaAdpcmCodec.SAMPLE_RATE) * 15000.0).toInt().toShort()
+        }
+        val decoded = codec.decode(codec.encode(loud))
+        var signal = 0.0
+        var noise = 0.0
+        for (i in 40 until n) {
+            val s = loud[i].toDouble()
+            signal += s * s
+            val err = s - decoded[i]
+            noise += err * err
+        }
+        val snrDb = 10.0 * kotlin.math.log10(signal / noise.coerceAtLeast(1.0))
+        assertTrue("speech right after silence must keep SNR > 20 dB, got $snrDb", snrDb > 20.0)
+    }
+
+    @Test
     fun valid_packet_always_decodes_to_full_frame() {
         val pcm = ShortArray(ImaAdpcmCodec.FRAME_SAMPLES) { 0 }
         val encoded = codec.encode(pcm)

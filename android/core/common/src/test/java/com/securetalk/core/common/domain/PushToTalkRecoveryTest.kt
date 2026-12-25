@@ -122,6 +122,36 @@ class PushToTalkRecoveryTest {
         controller.release()
     }
 
+    @Test
+    fun prewarm_starts_on_press_and_cancels_when_denied() = runTest {
+        val transport = DenyFakeTransport(channel, own, queuePosition = null, reason = "revoked")
+        val audio = PrewarmSpyAudioEngine()
+        val controller = DefaultPushToTalkController(
+            transport = transport,
+            audioEngine = audio,
+            groupKeyManager = FakeGroupKeys(),
+            ownDeviceId = own,
+            scope = this,
+        )
+        controller.setActiveChannel(channel)
+        val result = controller.press()
+        runCurrent()
+
+        assertTrue(result.isFailure)
+        assertEquals(1, audio.prewarms)
+        assertEquals(1, audio.cancelPrewarms)
+        assertEquals(0, audio.capturesStarted)
+    }
+
+    private class PrewarmSpyAudioEngine : FakeAudioEngine() {
+        var prewarms = 0
+        var cancelPrewarms = 0
+        var capturesStarted = 0
+        override fun prewarmCapture() { prewarms++ }
+        override fun cancelPrewarm() { cancelPrewarms++ }
+        override suspend fun startCapture(): Result<Unit> { capturesStarted++; return Result.success(Unit) }
+    }
+
     private class DenyFakeTransport(
         private val channel: ChannelId,
         private val own: DeviceId,
@@ -219,7 +249,7 @@ class PushToTalkRecoveryTest {
         override suspend fun setActiveChannel(channelId: ChannelId?) = Unit
     }
 
-    private class FakeAudioEngine : AudioEngine {
+    private open class FakeAudioEngine : AudioEngine {
         override val captureFrames: Flow<EncodedFrame> = emptyFlow()
         override val route: StateFlow<AudioRoute> = MutableStateFlow(AudioRoute.SPEAKER)
         override val routeOptions: StateFlow<List<AudioRoute>> = MutableStateFlow(listOf(AudioRoute.SPEAKER))

@@ -56,7 +56,9 @@ async def test_remote_media_is_fanned_out_to_second_instance():
     conn_a = FakeWS()
     conn_b = FakeWS()
     hub_a.conns["dev-a"] = hub_module.Conn(ws=conn_a, user_id="u1", role="user", device_id="dev-a", channel_id=CID)
+    hub_a.register_conn(hub_a.conns["dev-a"])
     hub_b.conns["dev-b"] = hub_module.Conn(ws=conn_b, user_id="u2", role="user", device_id="dev-b", channel_id=CID)
+    hub_b.register_conn(hub_b.conns["dev-b"])
     await hub_a.start()
     await hub_b.start()
     await asyncio.sleep(0.3)  # let both listeners psubscribe
@@ -78,6 +80,7 @@ async def test_instance_ignores_its_own_published_frame():
     hub = Hub(redis, session_factory=None)
     conn = FakeWS()
     hub.conns["dev-a"] = hub_module.Conn(ws=conn, user_id="u1", role="user", device_id="dev-a", channel_id=CID)
+    hub.register_conn(hub.conns["dev-a"])
     await hub.start()
     await asyncio.sleep(0.3)  # let the listener psubscribe
     try:
@@ -96,6 +99,7 @@ async def test_malformed_media_payload_is_ignored():
     hub = Hub(redis, session_factory=None)
     conn = FakeWS()
     hub.conns["dev-a"] = hub_module.Conn(ws=conn, user_id="u1", role="user", device_id="dev-a", channel_id=CID)
+    hub.register_conn(hub.conns["dev-a"])
     await hub.start()
     await asyncio.sleep(0.3)  # let the listener psubscribe
     try:

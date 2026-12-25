@@ -183,6 +183,19 @@ class ChannelViewModel @Inject constructor(
         viewModelScope.launch { audioEngine.setRoute(route) }
     }
 
+    /** One-tap audio route switch: SPEAKER <-> EARPIECE (or BLUETOOTH when attached). */
+    fun cycleAudioRoute() {
+        val opts = routeOptions.value
+        val cur = audioRoute.value
+        val preferred = when (cur) {
+            AudioRoute.SPEAKER -> if (AudioRoute.BLUETOOTH in opts) AudioRoute.BLUETOOTH else AudioRoute.EARPIECE
+            AudioRoute.EARPIECE -> AudioRoute.SPEAKER
+            else -> AudioRoute.SPEAKER
+        }
+        val next = if (preferred in opts) preferred else opts.firstOrNull() ?: preferred
+        setRoute(next)
+    }
+
     fun clearError() {
         _lastError.value = null
     }

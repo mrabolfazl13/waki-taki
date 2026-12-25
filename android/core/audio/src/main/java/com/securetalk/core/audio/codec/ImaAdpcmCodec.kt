@@ -87,7 +87,26 @@ class ImaAdpcmCodec : AudioCodec {
         return out
     }
 
+    /**
+     * Compact VAD silence frame (4 bytes instead of 484). Because every ADPCM
+     * packet is frame-independent (carries its own predictor + step index), the
+     * decoder needs NO carried-over state from skipped silent samples and the
+     * next speech packet decodes identically.
+     */
+    fun encodeSilence(pcmFrame: ShortArray): ByteArray {
+        val out = ByteArray(SILENCE_PACKET_BYTES)
+        out[0] = SILENCE_MAGIC
+        val predictor = if (pcmFrame.isNotEmpty()) pcmFrame[0].toInt() else 0
+        out[1] = (predictor and 0xFF).toByte()
+        out[2] = ((predictor shr 8) and 0xFF).toByte()
+        out[3] = 0
+        return out
+    }
+
     override fun decode(encoded: ByteArray): ShortArray {
+        if (encoded.size == SILENCE_PACKET_BYTES && encoded[0] == SILENCE_MAGIC) {
+            return ShortArray(FRAME_SAMPLES)
+        }
         if (encoded.size < PACKET_BYTES || encoded[0] != MAGIC) return ShortArray(0)
         val pcm = ShortArray(FRAME_SAMPLES)
         var predictor = readLe16(encoded, 1)
@@ -153,6 +172,8 @@ class ImaAdpcmCodec : AudioCodec {
         const val HEADER_BYTES = 4
         const val PACKET_BYTES = HEADER_BYTES + (FRAME_SAMPLES - 1 + 1) / 2 // 484
         val MAGIC: Byte = 0xA1.toByte()
+        val SILENCE_MAGIC: Byte = 0xA2.toByte()
+        const val SILENCE_PACKET_BYTES = 4
 
         private val INDEX_TABLE = intArrayOf(-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8)
 

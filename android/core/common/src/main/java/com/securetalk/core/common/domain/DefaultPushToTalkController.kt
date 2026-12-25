@@ -92,6 +92,8 @@ class DefaultPushToTalkController(
     private var leaseJob: Job? = null
     private var queueJob: Job? = null
     private var pressGeneration = 0L
+    @Volatile
+    private var lastPressAtMs = 0L
 
     override fun setActiveChannel(channelId: ChannelId?) {
         if (channelId != activeChannelId && _transmitting.value) {
@@ -116,7 +118,12 @@ class DefaultPushToTalkController(
 
         pressGeneration++
         val generation = pressGeneration
-        _floorState.value = FloorState.Requesting(channelId, System.currentTimeMillis())
+        lastPressAtMs = System.currentTimeMillis()
+        _floorState.value = FloorState.Requesting(channelId, lastPressAtMs)
+        // Pre-warm the microphone IN PARALLEL with floor.request: AudioRecord
+        // startup takes ~80-150 ms on many phones, which is why the first syllable
+        // used to be clipped. Frames stay in RAM and auto-stop after 4 s if denied.
+        runCatching { audioEngine.prewarmCapture() }
 
         // Subscribe to the response BEFORE sending floor.request: on a loopback
         // host (or Wi-Fi hotspot) the relay answers in a few ms, and with a
@@ -146,6 +153,7 @@ class DefaultPushToTalkController(
         }
 
         if (!sentOk) {
+            audioEngine.cancelPrewarm()
             _floorState.value = FloorState.Denied(channelId, "Transport unavailable")
             return Result.failure(IllegalStateException("Transport unavailable"))
         }
@@ -157,10 +165,12 @@ class DefaultPushToTalkController(
                 if (pressGeneration != generation) {
                     // stale grant (user released again meanwhile)
                     DiagLog.w(TAG, "press: stale grant (gen=$generation now=$pressGeneration) -> release")
+                    audioEngine.cancelPrewarm()
                     transport.send(WsCommand.FloorRelease(channelId))
                     Result.failure(IllegalStateException("Stale grant"))
                 } else {
                     startTransmitting(channelId, outcome.leaseExpiresMs)
+                    if (!_transmitting.value) audioEngine.cancelPrewarm()
                     Result.success(Unit)
                 }
             }
@@ -179,11 +189,13 @@ class DefaultPushToTalkController(
                     watchQueueForGrant(channelId, generation)
                     Result.success(Unit)
                 } else {
+                    audioEngine.cancelPrewarm()
                     _floorState.value = FloorState.Denied(channelId, outcome.reason)
                     Result.failure(FloorDeniedException(outcome.reason, outcome.queuePosition))
                 }
             }
             null -> {
+                audioEngine.cancelPrewarm()
                 DiagLog.w(TAG, "press: floor request TIMEOUT (${requestTimeoutMs}ms)")
                 _floorState.value = FloorState.Denied(channelId, "Request timeout")
                 Result.failure(FloorTimeoutException())
@@ -231,7 +243,7 @@ class DefaultPushToTalkController(
             transport.send(WsCommand.FloorRelease(channelId))
             return
         }
-        DiagLog.i(TAG, "startTransmitting: capture started")
+        DiagLog.i(TAG, "startTransmitting: capture started press->captureMs=${System.currentTimeMillis() - lastPressAtMs}")
 
         _floorState.value = FloorState.Speaking(
             channelId,
@@ -257,7 +269,7 @@ class DefaultPushToTalkController(
                     transport.sendMedia(it)
                     framesSent++
                     if (framesSent <= 3 || framesSent % 50 == 0) {
-                        DiagLog.i(TAG, "tx sent packet #$framesSent epoch=${it.epoch} seq=${it.sequence} ct=${it.payload.size}")
+                        DiagLog.i(TAG, "tx sent packet #$framesSent epoch=${it.epoch} seq=${it.sequence} ct=${it.payload.size} press->txMs=${System.currentTimeMillis() - lastPressAtMs}")
                     }
                 }.onFailure { error ->
                     if (DiagLog.shouldLog("ptt_enc_fail", first = 3, every = 50)) {
@@ -319,6 +331,7 @@ class DefaultPushToTalkController(
         queueJob = null
         leaseJob?.cancel()
         leaseJob = null
+        audioEngine.cancelPrewarm()
         audioEngine.stopCapture()
         _transmitting.value = false
         _floorState.value = FloorState.Idle

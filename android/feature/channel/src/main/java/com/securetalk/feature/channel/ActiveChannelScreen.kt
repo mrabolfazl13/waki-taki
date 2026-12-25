@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -99,6 +101,30 @@ fun ActiveChannelScreen(
     // POST_NOTIFICATIONS was declined) — the PTT stayed disabled and the mic was
     // never opened.
     val micContext = androidx.compose.ui.platform.LocalContext.current
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val rootView = androidx.compose.ui.platform.LocalView.current
+
+    // Keep screen on ONLY while this conversation screen is open.
+    DisposableEffect(rootView) {
+        rootView.keepScreenOn = true
+        onDispose { rootView.keepScreenOn = false }
+    }
+
+    // Eyes-free haptic cues: one buzz when our mic opens, two short buzzes on denial.
+    val isMineNow = floorState is FloorState.Speaking && (floorState as FloorState.Speaking).isMine
+    val deniedNow = floorState is FloorState.Denied
+    LaunchedEffect(isMineNow, deniedNow) {
+        when {
+            isMineNow -> haptic.performHapticFeedback(
+                androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress,
+            )
+            deniedNow -> {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+                kotlinx.coroutines.delay(140)
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
+            }
+        }
+    }
     var micGranted by remember {
         mutableStateOf(
             com.securetalk.core.permissions.hasPermission(
@@ -241,6 +267,26 @@ fun ActiveChannelScreen(
                 speaking = isSpeaking || remoteSpeaking,
                 size = 56.dp,
             )
+            if (routeOptions.size > 1) {
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    Modifier
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background(t.teal.copy(alpha = 0.13f))
+                        .clickable { viewModel.cycleAudioRoute() }
+                        .heightIn(min = 48.dp)
+                        .padding(horizontal = 18.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "مسیر صدا: ${route.labelFa()}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = t.teal,
+                    )
+                    Text("· تغییر", style = MaterialTheme.typography.labelMedium, color = t.greyText)
+                }
+            }
         }
 
         // ---- member strip with live presence ---------------------------------------

@@ -130,8 +130,7 @@ class SenderKeyManager(
             val (epoch, seed) = ownKeys[channelId.value]
                 ?: return Result.failure(IllegalStateException("No sender key for $channelId"))
             val seq = nextSequence(channelId.value)
-            val key = deriveKey(seed)
-            val salt = deriveSalt(seed)
+            val (key, salt) = derivedFor(seed)
             val me = identityManager.ensureIdentity().identity.deviceId
             val senderBytes = MediaPacketCodec.deviceIdToBytes(me)
             val aad = NonceDeriver.mediaAad(epoch.toInt(), senderBytes, seq)
@@ -194,8 +193,7 @@ class SenderKeyManager(
                     }
                     return Result.failure(IllegalStateException("Replay detected: seq ${packet.sequence}"))
                 }
-                val key = deriveKey(senderKey.seed)
-                val salt = deriveSalt(senderKey.seed)
+                val (key, salt) = derivedFor(senderKey.seed)
                 val senderBytes = MediaPacketCodec.deviceIdToBytes(packet.sender)
                 val aad = NonceDeriver.mediaAad(packet.epoch, senderBytes, packet.sequence)
                 val nonce = NonceDeriver.derive(packet.sequence, salt)
@@ -285,6 +283,21 @@ class SenderKeyManager(
     }
 
     private data class KeyPayload(val channel: ChannelId, val epoch: Long, val sender: DeviceId, val seed: ByteArray)
+
+    /**
+     * HKDF-SHA256 key+salt derivation cache keyed by seed ARRAY IDENTITY.
+     * Sender seeds are immutable and live once inside ownKeys/peerKeys entries,
+     * so identity lookup avoids hex/base64 string work on every 20 ms packet
+     * while returning the exact same deterministic key and salt bytes.
+     */
+    private val derivedCache = java.util.IdentityHashMap<ByteArray, Pair<ByteArray, ByteArray>>()
+
+    private fun derivedFor(seed: ByteArray): Pair<ByteArray, ByteArray> =
+        synchronized(derivedCache) {
+            derivedCache[seed] ?: (deriveKey(seed) to deriveSalt(seed)).also {
+                derivedCache[seed] = it
+            }
+        }
 
     private fun deriveKey(seed: ByteArray): ByteArray =
         engine.hkdfSha256(seed, ByteArray(32), INFO_KEY, 32)

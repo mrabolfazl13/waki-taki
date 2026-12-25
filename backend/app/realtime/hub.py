@@ -30,7 +30,7 @@ INSTANCE_ID = uuid.uuid4().hex
 MEDIA_HEADER = struct.Struct(">I16sI")  # epoch, sender device id (16 bytes), seq
 
 
-@dataclass
+@dataclass(eq=False)
 class Conn:
     ws: WebSocket
     user_id: str
@@ -42,6 +42,11 @@ class Conn:
     # on `channel.enabled` events fanned out by the REST toggle.
     enabled: bool = False
     tasks: list = field(default_factory=list)
+    # Bounded per-connection outbound media queue + dedicated writer task, so
+    # one slow phone on a weak link never head-of-line-blocks other receivers.
+    outbox: asyncio.Queue | None = None
+    sender_task: asyncio.Task | None = None
+    dropped_frames: int = 0
 
 
 class Hub:
@@ -49,8 +54,71 @@ class Hub:
         self.redis = redis
         self.session_factory = session_factory
         self.conns: dict[str, Conn] = {}  # device_id -> Conn
+        self.channel_conns: dict[str, set[Conn]] = {}  # channel_id -> set[Conn]
+        self._floor_cache: dict[str, tuple[float, dict]] = {}  # channel -> (mono_ts, state)
         self._pubsub_task: asyncio.Task | None = None
         self._last_seq_key = "mediaseq:{channel_id}:{device_id}"
+
+    # ---------- per-connection outbound queue & channel index ----------
+
+    def register_conn(self, conn: Conn) -> None:
+        """Index [conn] under its channel and ensure its writer task is running."""
+        if conn.channel_id:
+            self.channel_conns.setdefault(conn.channel_id, set()).add(conn)
+        self._ensure_sender(conn)
+
+    def _unregister_conn(self, conn: Conn) -> None:
+        if conn.channel_id:
+            peers = self.channel_conns.get(conn.channel_id)
+            if peers is not None:
+                peers.discard(conn)
+                if not peers:
+                    self.channel_conns.pop(conn.channel_id, None)
+        task = conn.sender_task
+        if task is not None and not task.done():
+            task.cancel()
+        conn.sender_task = None
+
+    def _ensure_sender(self, conn: Conn) -> None:
+        if conn.outbox is None:
+            conn.outbox = asyncio.Queue(maxsize=16)  # 16 x 20 ms = 320 ms ceiling
+        if conn.sender_task is None or conn.sender_task.done():
+            conn.sender_task = asyncio.create_task(self._conn_sender(conn))
+
+    async def _conn_sender(self, conn: Conn) -> None:
+        try:
+            while True:
+                kind, payload = await conn.outbox.get()
+                try:
+                    if kind == "bytes":
+                        await conn.ws.send_bytes(payload)
+                    else:
+                        await conn.ws.send_text(payload)
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    # Socket dying: `serve()` receive loop will run `_cleanup`.
+                    return
+        except asyncio.CancelledError:
+            pass
+
+    def _enqueue_media(self, conn: Conn, frame: bytes) -> bool:
+        if conn.outbox is None or conn.sender_task is None or conn.sender_task.done():
+            self._ensure_sender(conn)
+        q = conn.outbox
+        if q.full():
+            # DROP_OLDEST: keep latency bounded on weak links; never close the
+            # user's socket just because Wi-Fi dipped (risk-table policy).
+            try:
+                q.get_nowait()
+                conn.dropped_frames += 1
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            q.put_nowait(("bytes", frame))
+            return True
+        except asyncio.QueueFull:
+            return False
 
     # ---------- lifecycle ----------
 
@@ -59,6 +127,8 @@ class Hub:
             self._pubsub_task = asyncio.create_task(self._pubsub_loop())
 
     async def stop(self) -> None:
+        for conn in list(self.conns.values()):
+            self._unregister_conn(conn)
         task = self._pubsub_task
         if task is not None:
             task.cancel()
@@ -113,16 +183,14 @@ class Hub:
         event = json.loads(payload)
         revoked_device = event.get("device_id") if event.get("event") == "device_revoked" else None
         if event.get("event") == "channel.enabled":
+            self._floor_cache.pop(channel_id, None)
             enabled = bool(event.get("enabled"))
-            for conn in list(self.conns.values()):
-                if conn.channel_id == channel_id:
-                    conn.enabled = enabled
+            for conn in list(self.channel_conns.get(channel_id, ())):
+                conn.enabled = enabled
             if not enabled:
                 await floor.clear_channel(self.redis, channel_id)
                 await self._broadcast_floor_state(channel_id)
-        for conn in list(self.conns.values()):
-            if conn.channel_id != channel_id:
-                continue
+        for conn in list(self.channel_conns.get(channel_id, ())):
             if revoked_device and conn.device_id == revoked_device:
                 await safe_send(conn.ws, {"type": "error", "data": {"code": "device_revoked"}})
                 try:
@@ -150,13 +218,9 @@ class Hub:
         from ..api.metrics import observe_media
 
         sent = 0
-        for conn in list(self.conns.values()):
-            if conn.channel_id == channel_id and conn.device_id != exclude_device:
-                try:
-                    await conn.ws.send_bytes(frame)
-                    sent += 1
-                except Exception:
-                    log.exception("media fanout send failed")
+        for conn in list(self.channel_conns.get(channel_id, ())):
+            if conn.device_id != exclude_device and self._enqueue_media(conn, frame):
+                sent += 1
         observe_media(sent, sent * len(frame))
 
     async def handle_media(self, conn: Conn, data: bytes) -> None:
@@ -199,26 +263,32 @@ class Hub:
                 return
 
         # Floor ownership: only the current floor holder may transmit.
-        state = await floor.floor_state(self.redis, channel_id)
+        state = await self._holder_for_media(channel_id)
         if state["holder_device_id"] != conn.device_id:
             await safe_send(conn.ws, {"type": "error", "data": {"code": "floor_not_held"}})
             return
 
         # Replay window (sliding, per sender, Redis-authoritative).
+        # SET key 1 NX EX 600 is a SINGLE ATOMIC Redis command (works on real
+        # Redis and fakeredis alike, unlike Lua EVAL which fakeredis lacks), so
+        # two concurrent frames with the same `seq` can never both pass.
         seq_key = self._last_seq_key.format(channel_id=channel_id, device_id=conn.device_id)
         window = settings.media_replay_window
-        if await self.redis.zscore(seq_key, seq) is not None:
+        max_row = await self.redis.zrevrange(seq_key, 0, 0, withscores=True)
+        max_seq = int(max_row[0][1]) if max_row else 0
+        if max_seq and seq <= max_seq - window:
+            await safe_send(conn.ws, {"type": "error", "data": {"code": "seq_too_old"}})
+            return
+        fresh = await self.redis.set(f"{seq_key}:seen:{seq}", "1", nx=True, ex=600)
+        if not fresh:
             await safe_send(conn.ws, {"type": "error", "data": {"code": "replay_detected"}})
             await self._record_security(channel_id, conn.user_id, "media.replay")
             return
-        max_row = await self.redis.zrevrange(seq_key, 0, 0, withscores=True)
-        max_seq = int(max_row[0][1]) if max_row else 0
-        if seq <= max_seq - window:
-            await safe_send(conn.ws, {"type": "error", "data": {"code": "seq_too_old"}})
-            return
-        await self.redis.zadd(seq_key, {seq: seq})
-        await self.redis.zremrangebyscore(seq_key, 0, seq - window)
-        await self.redis.expire(seq_key, 600)
+        pipe = self.redis.pipeline(transaction=False)
+        pipe.zadd(seq_key, {seq: seq})
+        pipe.zremrangebyscore(seq_key, 0, seq - window)
+        pipe.expire(seq_key, 600)
+        await pipe.execute()
 
         await self._fanout_media(channel_id, data, exclude_device=conn.device_id)
         # Cross-instance fan-out (publisher identity prefix avoids echo).
@@ -226,6 +296,21 @@ class Hub:
         # decodes responses as text.
         wire = base64.b64encode(INSTANCE_ID.encode() + b"\x00" + data).decode("ascii")
         await self.redis.publish(f"media:{channel_id}", wire)
+
+    async def _holder_for_media(self, channel_id: str) -> dict:
+        """Short-lived (150 ms) floor-holder cache for the 50 pkt/s media hot path.
+
+        Every local floor mutation invalidates this cache immediately, so the
+        common single-instance case never serves a stale holder; multi-instance
+        changes propagate via Redis pubsub within at most 150 ms.
+        """
+        now = asyncio.get_running_loop().time()
+        cached = self._floor_cache.get(channel_id)
+        if cached is not None and now - cached[0] < 0.15:
+            return cached[1]
+        state = await floor.floor_state(self.redis, channel_id)
+        self._floor_cache[channel_id] = (now, state)
+        return state
 
     async def _record_security(self, channel_id: str, user_id: str, type: str) -> None:
         # Anti-flooding throttle: an attacker replaying the same frame (or sending
@@ -296,9 +381,12 @@ class Hub:
         # A newer socket for the same device supersedes this one: tearing down
         # presence/floor here would evict the live session.
         if conn.device_id and self.conns.get(conn.device_id) is not conn:
+            self._unregister_conn(conn)
             return
+        self._unregister_conn(conn)
         if conn.device_id:
             self.conns.pop(conn.device_id, None)
+        self._floor_cache.pop(conn.channel_id or "", None)
         if conn.channel_id and conn.device_id:
             await self.redis.srem(f"presence:{conn.channel_id}", conn.device_id)
             await self.publish_event(
@@ -362,7 +450,13 @@ class Hub:
         conn.enabled = bool(channel.enabled)
         # A newer connection for the same device supersedes the old one; the
         # old socket's cleanup will skip presence/floor teardown.
+        old = self.conns.get(device_id)
+        if old is not None and old is not conn:
+            if old.channel_id:
+                self.channel_conns.get(old.channel_id, set()).discard(old)
+            self._unregister_conn(old)
         self.conns[device_id] = conn
+        self.register_conn(conn)
         await self.redis.sadd(f"presence:{channel_id}", device_id)
         await self.redis.hset(
             f"ws:{device_id}", mapping={"instance": INSTANCE_ID, "user_id": conn.user_id}
@@ -421,6 +515,7 @@ class Hub:
         if override and not is_admin:
             await safe_send(conn.ws, {"type": "error", "data": {"code": "override_not_allowed"}})
             return
+        self._floor_cache.pop(channel_id, None)
         result = await floor.request_floor(
             self.redis, channel_id, device_id, is_admin=is_admin, override=override
         )
@@ -453,8 +548,10 @@ class Hub:
         device_id = conn.device_id
         if not device_id:
             return
+        self._floor_cache.pop(channel_id, None)
         previous = await floor.floor_state(self.redis, channel_id)
         nxt = await floor.release_floor(self.redis, channel_id, device_id)
+        self._floor_cache.pop(channel_id, None)
         released_msg = {
             "type": "floor.released",
             "data": {
@@ -493,8 +590,9 @@ class Hub:
                 "holder_device_id": state["holder_device_id"],
             },
         }
-        for conn in list(self.conns.values()):
-            if conn.channel_id == channel_id and conn.device_id != exclude:
+        self._floor_cache.pop(channel_id, None)
+        for conn in list(self.channel_conns.get(channel_id, ())):
+            if conn.device_id != exclude:
                 await safe_send(conn.ws, msg)
 
 

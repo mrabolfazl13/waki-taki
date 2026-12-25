@@ -69,6 +69,16 @@ interface AudioEngine {
 
     suspend fun startCapture(): Result<Unit>
     suspend fun stopCapture()
+
+    /**
+     * Starts opening the mic and buffering recent frames in memory ONLY (never
+     * emits to [captureFrames]) so that floor.granted -> first packet has zero
+     * AudioRecord startup gap. Auto-stops after a short timeout for privacy.
+     */
+    fun prewarmCapture() {}
+
+    /** Stops an unconsumed pre-warm (user released early or grant denied). */
+    fun cancelPrewarm() {}
     suspend fun startPlayback(channelId: ChannelId)
     suspend fun stopPlayback()
 
