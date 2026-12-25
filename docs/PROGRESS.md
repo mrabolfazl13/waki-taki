@@ -730,8 +730,8 @@ fetch & pick channel -> wait approval -> dumped back to online Home). Replaced w
 - **تست‌ها:** `npm run typecheck` سبز؛ **20/20 تست Vitest** سبز؛ `npm run build` موفق (خروجی فونت‌ها در `dist/assets/vazirmatn-*.woff2`).
 
 
-## 0.5.0 (versionCode 23) — سخت‌سازی امنیت صدای گروهی — 2026-12-25
-- **نسخه:** `versionCode 23` / `versionName "0.5.0"` (همگام‌سازی `APP_VERSION` و `web/package.json` روی `0.5.0`).
+## 0.17.0 (versionCode 24) — سخت‌سازی امنیت صدای گروهی — 2026-12-26
+- **نسخه:** `versionCode 24` / `versionName "0.17.0"` (همگام‌سازی `APP_VERSION` و `web/package.json` روی `0.17.0`). این نسخه از `0.16.0` (فاز ۳) ادامه می‌دهد تا از آخرین ریلیز عمومی `0.11.0` بالاتر باشد و مسیر ارتقای اندروید معکوس نشود؛ نسخه‌های میانی ۰.۲.۰–۰.۵.۰ (فاز ۴ و پنل) فقط داخلی بودند.
 - **پدینگ و AAD (`SenderKeyManager`):** فریم `STV2` با بلوک ثابت ۵۱۲ بایتی (magic 4 + length 2 + payload + padding تصادفی) تا طول یکسان صحبت/سکوت VAD؛ AAD نسخهٔ ۲ شامل کانال، Epoch، فرستنده و seq؛ سازگاری خواندن با فریم قدیمی پس از تأیید AEAD؛ صفر کردن بذرهای قدیمی/کش HKDF در چرخش و جایگزینی؛ اعتبارسنجی تطابق channel/sender/epoch پاکت با نشست جفتی، رد Epoch قدیمی، ریست پنجرهٔ تکرار در rekey هم‌Epoch.
 - **پین هویت (`PeerPinStore.kt` / `SecureSessionManagerImpl`):** پین TOFU X25519+Ed25519 در `SecretStore` مهرشده (DI در `NetworkModule`)، رد fail-closed باندل جایگزین در `ensureSession` و هدر جعلی X3DH در `decryptFromPeer`، پین فقط پس از تأیید AEAD.
 - **Epoch هماهنگ و چرخش با تغییر عضو:** `GroupKeyManager.syncEpoch` (پیش‌فرض no-op برای تست‌ها)؛ `SessionController` از `joined.epoch` و `channel.event.epoch` همگام می‌شود؛ `WsEvent.ChannelEvent.epoch`؛ `ChannelManager.rotateEpoch` (فراخوانی REST + به‌روزرسانی Room؛ محلی unsupported) و `ChannelViewModel.rotateEpoch` ابتدا سرور سپس `syncEpoch`؛ `LocalHostServer` نگه‌داری `channelEpochs`، افزایش با leave/revoke/close، مقدار واقعی در `joined`، رویداد `epoch_rotated` و رد فریم با Epoch ناهماهنگ در `handleBinary`.

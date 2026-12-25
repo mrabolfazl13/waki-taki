@@ -78,7 +78,7 @@ export default function LoginPage() {
             <div className="space-y-3">
               <span className="inline-flex items-center gap-2 rounded-full border border-emerald-300/20 bg-emerald-300/10 px-3 py-1 text-[11px] font-semibold text-emerald-200">
                 <span className="size-1.5 rounded-full bg-emerald-300" aria-hidden="true" />
-                نسخهٔ ۰.۵.۰ · پنل مدیریت
+                نسخهٔ ۰.۱۷.۰ · پنل مدیریت
               </span>
               <h2 className="max-w-sm text-3xl font-extrabold leading-[1.6] tracking-tight">
                 کنترل کامل گفتگوهای صوتی رمزنگاری‌شده، در یک نگاه.
