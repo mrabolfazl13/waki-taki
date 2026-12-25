@@ -720,3 +720,11 @@ fetch & pick channel -> wait approval -> dumped back to online Home). Replaced w
 - **تست‌ها:**
   - بک‌اند: `pytest -q` ⇒ **74 passed, 1 skipped**؛ `ruff check app tests` سبز.
   - وب: `npm run typecheck` سبز؛ `npm test` ⇒ **20/20 passed**؛ `npm run build` موفق (`vite build`).
+
+
+## 0.4.0 (versionCode 22) — بازطراحی بصری کنسول مدیریت — 2026-12-25
+- **نسخه:** `versionCode 22` / `versionName "0.4.0"` (همگام‌سازی `APP_VERSION` بک‌اند و `web/package.json` روی `0.4.0`).
+- **رفع مشکل فونت فارسی:** فونت Vazirmatn از CDN خارجی لود می‌شد و CSP (`style-src 'self'` / `font-src 'self'`) آن را مسدود می‌کرد؛ حالا `@fontsource-variable/vazirmatn` در باندل self-host شده (۴ فایل woff2 عربی/لاتین) و لینک CDN حذف شد. `index.html` و `manifest.webmanifest` فارسی/RTL و آیکون جدید شدند.
+- **بازطراحی ظاهری:** پالت زمردی/فیروزه‌ای جدید با گرادیان‌ها و پس‌زمینهٔ گلوی ملایم، حالت روشن/تاریک بازطراحی‌شده، کارت‌های شیشه‌ای `rounded-2xl` با سایه، دکمه‌های گرادیانی، ورودی/انتخاب‌گرهای جدید، جدول‌های کادردار، بج‌ها و حالت‌های بارگذاری/خطا/خالی جدید و `PageHeader` یکپارچه.
+- **صفحات:** صفحهٔ ورود دوستونه با پنل معرفی برند و موج صوتی؛ داشبورد با هدر قهرمان، تاریخ فارسی، کارت‌های آماری آیکون‌دار و نمودار جدید؛ سایدبار/هدر شیشه‌ای با مسیر صفحه، نشان E2E و منوی موبایل بازطراحی‌شده؛ همهٔ صفحات مدیریتی هدر و ظاهر هماهنگ گرفتند.
+- **تست‌ها:** `npm run typecheck` سبز؛ **20/20 تست Vitest** سبز؛ `npm run build` موفق (خروجی فونت‌ها در `dist/assets/vazirmatn-*.woff2`).

@@ -4,6 +4,7 @@ import { Badge } from "../components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 import { roleFa, statusFa } from "../lib/labels";
 import { formatNumber } from "../lib/utils";
 import { TruncatedId } from "./GenericListPage";
@@ -14,13 +15,11 @@ export default function AccessControlPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">کنترل دسترسی</h1>
-        <p className="text-sm text-muted-foreground">
-          مدیران سیستم و سطح دسترسی آن‌ها بر اساس فهرست زندهٔ کاربران؛ تغییر نقش‌ها از صفحهٔ «نقش‌های مدیر» انجام
-          می‌شود.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="امنیت"
+        title="کنترل دسترسی"
+        description="مدیران سیستم و سطح دسترسی آن‌ها بر اساس فهرست زندهٔ کاربران؛ تغییر نقش‌ها از صفحهٔ «نقش‌های مدیر» انجام می‌شود."
+      />
 
       {users.isPending ? (
         <LoadingState />

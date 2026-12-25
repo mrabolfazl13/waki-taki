@@ -15,8 +15,8 @@ android {
         applicationId = "com.securetalk.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 21
-        versionName = "0.3.0"
+        versionCode = 22
+        versionName = "0.4.0"
     }
 
     signingConfigs {

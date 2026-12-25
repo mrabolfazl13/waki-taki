@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Badge } from "../components/ui/badge";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 
 export interface ColumnDef<T> {
   header: string;
@@ -30,10 +31,7 @@ export default function GenericListPage<T>({ title, description, queryKey, path,
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">{title}</h1>
-        <p className="text-sm text-muted-foreground">{description}</p>
-      </div>
+      <PageHeader eyebrow="مدیریت" title={title} description={description} />
 
       {query.isPending ? (
         <LoadingState />

@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Input } from "../components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 import { formatDate } from "../lib/utils";
 
 export default function ChannelsPage() {
@@ -36,22 +37,23 @@ export default function ChannelsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">مدیریت کانال‌ها</h1>
-          <p className="text-sm text-muted-foreground">کانال‌ها با تعداد اعضای گزارش‌شده از سرور.</p>
-        </div>
-        {channels.isSuccess && (
-          <Input
-            type="search"
-            aria-label="جست‌وجوی کانال‌ها"
-            placeholder="جست‌وجو بر اساس نام یا شناسه…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="max-w-xs"
-          />
-        )}
-      </div>
+      <PageHeader
+        eyebrow="مدیریت"
+        title="مدیریت کانال‌ها"
+        description="کانال‌ها با تعداد اعضای گزارش‌شده از سرور."
+        actions={
+          channels.isSuccess ? (
+            <Input
+              type="search"
+              aria-label="جست‌وجوی کانال‌ها"
+              placeholder="جست‌وجو بر اساس نام یا شناسه…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-64"
+            />
+          ) : undefined
+        }
+      />
 
       {channels.isPending ? (
         <LoadingState />

@@ -4,6 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Input } from "../components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 import { auditActionHint, auditActionLabel } from "../lib/labels";
 import { formatDateTime, formatDetail, formatNumber } from "../lib/utils";
 
@@ -25,24 +26,23 @@ export default function AuditLogsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">گزارش حسابرسی</h1>
-          <p className="text-sm text-muted-foreground">
-            اقدامات مدیریتی ثبت‌شده توسط بک‌اند (GET /admin/audit) با عنوان فارسی و کد خام برای عیب‌یابی.
-          </p>
-        </div>
-        {logs.isSuccess && (
-          <Input
-            type="search"
-            aria-label="جست‌وجوی گزارش حسابرسی"
-            placeholder="اقدام، هدف، مدیر یا جزئیات…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="max-w-xs"
-          />
-        )}
-      </div>
+      <PageHeader
+        eyebrow="امنیت"
+        title="گزارش حسابرسی"
+        description="اقدامات مدیریتی ثبت‌شده توسط بک‌اند (GET /admin/audit) با عنوان فارسی و کد خام برای عیب‌یابی."
+        actions={
+          logs.isSuccess ? (
+            <Input
+              type="search"
+              aria-label="جست‌وجوی گزارش حسابرسی"
+              placeholder="اقدام، هدف، مدیر یا جزئیات…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-64"
+            />
+          ) : undefined
+        }
+      />
 
       {logs.isPending ? (
         <LoadingState />

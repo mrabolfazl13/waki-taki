@@ -4,6 +4,7 @@ import { ApiError } from "../lib/api";
 import { Badge } from "../components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { Input } from "../components/ui/input";
+import { PageHeader } from "../components/ui/page-header";
 import { ErrorState, LoadingState, UnavailableState } from "../components/ui/states";
 import {
   CONFIG_GROUP_LABELS,
@@ -52,25 +53,23 @@ export default function ConfigurationPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">پیکربندی</h1>
-          <p className="text-sm text-muted-foreground">
-            مقادیر عملیاتی گزارش‌شده توسط سرور (GET /admin/config)، شامل محدودیت‌های نرخ WebSocket فاز ۴؛
-            مقادیر حساس هرگز نمایش داده نمی‌شوند و پنهان‌سازی بر عهدهٔ بک‌اند است.
-          </p>
-        </div>
-        {config.isSuccess && (
-          <Input
-            type="search"
-            aria-label="جست‌وجوی کلیدهای پیکربندی"
-            placeholder="جست‌وجو در نام یا توضیح کلید…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="max-w-xs"
-          />
-        )}
-      </div>
+      <PageHeader
+        eyebrow="تنظیمات عملیاتی"
+        title="پیکربندی"
+        description="مقادیر عملیاتی گزارش‌شده توسط سرور (GET /admin/config)، شامل محدودیت‌های نرخ WebSocket فاز ۴؛ مقادیر حساس هرگز نمایش داده نمی‌شوند و پنهان‌سازی بر عهدهٔ بک‌اند است."
+        actions={
+          config.isSuccess ? (
+            <Input
+              type="search"
+              aria-label="جست‌وجوی کلیدهای پیکربندی"
+              placeholder="جست‌وجو در نام یا توضیح کلید…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-64"
+            />
+          ) : undefined
+        }
+      />
 
       {config.isPending ? (
         <LoadingState />

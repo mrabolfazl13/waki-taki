@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { EmptyState, ErrorState, LoadingState, UnavailableState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 
 const livenessSchema = z.object({
   status: z.string().optional(),
@@ -38,26 +39,24 @@ export default function ServerHealthPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">سلامت سرور</h1>
-          <p className="text-sm text-muted-foreground">
-            بررسی زنده بودن سرویس (GET /health) و جزئیات مدیریتی (GET /admin/health) که هر ۱۵ ثانیه تازه می‌شوند.
-            برای شمارنده‌های WebSocket و اجاره‌های کف به صفحهٔ «زیرساخت لحظه‌ای» بروید.
-          </p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            void liveness.refetch();
-            void adminHealth.refetch();
-          }}
-          disabled={liveness.isFetching || adminHealth.isFetching}
-        >
-          {liveness.isFetching || adminHealth.isFetching ? "در حال تازه‌سازی…" : "تازه‌سازی"}
-        </Button>
-      </div>
+      <PageHeader
+        eyebrow="سیستم"
+        title="سلامت سرور"
+        description="بررسی زنده بودن سرویس (GET /health) و جزئیات مدیریتی (GET /admin/health) که هر ۱۵ ثانیه تازه می‌شوند؛ برای شمارنده‌های WebSocket و اجاره‌های کف به صفحهٔ «زیرساخت لحظه‌ای» بروید."
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              void liveness.refetch();
+              void adminHealth.refetch();
+            }}
+            disabled={liveness.isFetching || adminHealth.isFetching}
+          >
+            {liveness.isFetching || adminHealth.isFetching ? "در حال تازه‌سازی…" : "تازه‌سازی"}
+          </Button>
+        }
+      />
 
       <Card className="rounded-2xl">
         <CardHeader>

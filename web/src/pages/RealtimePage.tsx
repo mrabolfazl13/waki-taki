@@ -4,6 +4,7 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { EmptyState, ErrorState, LoadingState, UnavailableState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 import { FLOOR_STATE_META } from "../lib/labels";
 import { formatDateTime, formatNumber, formatRemainingMs } from "../lib/utils";
 
@@ -40,25 +41,23 @@ export default function RealtimePage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold">زیرساخت لحظه‌ای</h1>
-          <p className="text-sm text-muted-foreground">
-            وضعیت زندهٔ WebSocket، محدودیت‌های نرخ فاز ۴ و اجاره‌های کف صحبت از GET /admin/realtime؛
-            فقط مقادیر واقعی گزارش‌شده توسط سرور نمایش داده می‌شود.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {realtime.data?.checked_at && (
-            <span className="text-xs text-muted-foreground">
-              آخرین به‌روزرسانی: {formatDateTime(realtime.data.checked_at)}
-            </span>
-          )}
-          <Button variant="outline" size="sm" onClick={() => realtime.refetch()} disabled={realtime.isFetching}>
-            {realtime.isFetching ? "در حال تازه‌سازی…" : "تازه‌سازی"}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="پایش زنده"
+        title="زیرساخت لحظه‌ای"
+        description="وضعیت زندهٔ WebSocket، محدودیت‌های نرخ فاز ۴ و اجاره‌های کف صحبت از GET /admin/realtime؛ فقط مقادیر واقعی گزارش‌شده توسط سرور نمایش داده می‌شود."
+        actions={
+          <>
+            {realtime.data?.checked_at && (
+              <span className="text-xs text-muted-foreground">
+                آخرین به‌روزرسانی: {formatDateTime(realtime.data.checked_at)}
+              </span>
+            )}
+            <Button variant="outline" size="sm" onClick={() => realtime.refetch()} disabled={realtime.isFetching}>
+              {realtime.isFetching ? "در حال تازه‌سازی…" : "تازه‌سازی"}
+            </Button>
+          </>
+        }
+      />
 
       {realtime.isPending ? (
         <LoadingState label="در حال خواندن وضعیت لحظه‌ای…" />

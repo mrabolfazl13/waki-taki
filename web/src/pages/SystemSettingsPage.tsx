@@ -6,6 +6,7 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { Badge } from "../components/ui/badge";
 import { ErrorState, LoadingState, UnavailableState } from "../components/ui/states";
+import { PageHeader } from "../components/ui/page-header";
 import { SETTING_META } from "../lib/labels";
 
 const SETTING_KEYS = ["registration_enabled", "maintenance_mode", "invite_creation_enabled"] as const;
@@ -138,11 +139,10 @@ export default function SystemSettingsPage() {
 
 function Header() {
   return (
-    <div>
-      <h1 className="text-2xl font-semibold">تنظیمات سیستم</h1>
-      <p className="text-sm text-muted-foreground">
-        کلیدهای عملیاتی سمت سرور از GET /admin/settings خوانده و با PUT /admin/settings ذخیره می‌شوند.
-      </p>
-    </div>
+    <PageHeader
+      eyebrow="سیستم"
+      title="تنظیمات سیستم"
+      description="کلیدهای عملیاتی سمت سرور از GET /admin/settings خوانده و با PUT /admin/settings ذخیره می‌شوند."
+    />
   );
 }

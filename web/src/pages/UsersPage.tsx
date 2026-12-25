@@ -7,6 +7,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Input } from "../components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 import { roleFa } from "../lib/labels";
 import { formatDate } from "../lib/utils";
 
@@ -35,22 +36,23 @@ export default function UsersPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">مدیریت کاربران</h1>
-          <p className="text-sm text-muted-foreground">فهرست، جست‌وجو و غیرفعال‌سازی حساب کاربران.</p>
-        </div>
-        {users.isSuccess && (
-          <Input
-            type="search"
-            aria-label="جست‌وجوی کاربران"
-            placeholder="جست‌وجو بر اساس نام یا شناسه…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="max-w-xs"
-          />
-        )}
-      </div>
+      <PageHeader
+        eyebrow="مدیریت"
+        title="مدیریت کاربران"
+        description="فهرست، جست‌وجو و غیرفعال‌سازی حساب کاربران."
+        actions={
+          users.isSuccess ? (
+            <Input
+              type="search"
+              aria-label="جست‌وجوی کاربران"
+              placeholder="جست‌وجو بر اساس نام یا شناسه…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="w-64"
+            />
+          ) : undefined
+        }
+      />
 
       {users.isPending ? (
         <LoadingState />

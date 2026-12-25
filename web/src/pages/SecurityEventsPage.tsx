@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Input, Label, Select } from "../components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 import {
   SECURITY_EVENT_TYPES,
   securityEventHint,
@@ -50,61 +51,59 @@ export default function SecurityEventsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold">رویدادهای امنیتی</h1>
-          <p className="text-sm text-muted-foreground">
-            رویدادهای ثبت‌شده توسط سرور، شامل محدودیت‌های نرخ WebSocket (فاز ۴) و بازپخش/عدم تطابق Epoch؛
-            کد خام هر رویداد برای عیب‌یابی در کنار عنوان فارسی نمایش داده می‌شود.
-          </p>
-        </div>
-        {events.isSuccess && (
-          <div className="flex flex-wrap items-end gap-2">
-            <div className="space-y-1">
-              <Label htmlFor="severity-filter">شدت</Label>
-              <Select
-                id="severity-filter"
-                value={severity}
-                onChange={(e) => setSeverity(e.target.value as (typeof SEVERITIES)[number])}
-                className="w-36"
-              >
-                {SEVERITIES.map((s) => (
-                  <option key={s} value={s}>
-                    {s === "all" ? "همهٔ شدت‌ها" : severityFa(s)}
-                  </option>
-                ))}
-              </Select>
+      <PageHeader
+        eyebrow="امنیت"
+        title="رویدادهای امنیتی"
+        description="رویدادهای ثبت‌شده توسط سرور، شامل محدودیت‌های نرخ WebSocket (فاز ۴) و بازپخش/عدم تطابق Epoch؛ کد خام هر رویداد برای عیب‌یابی در کنار عنوان فارسی نمایش داده می‌شود."
+        actions={
+          events.isSuccess ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <div className="space-y-1">
+                <Label htmlFor="severity-filter">شدت</Label>
+                <Select
+                  id="severity-filter"
+                  value={severity}
+                  onChange={(e) => setSeverity(e.target.value as (typeof SEVERITIES)[number])}
+                  className="w-36"
+                >
+                  {SEVERITIES.map((s) => (
+                    <option key={s} value={s}>
+                      {s === "all" ? "همهٔ شدت‌ها" : severityFa(s)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="type-filter">نوع رویداد</Label>
+                <Select
+                  id="type-filter"
+                  value={eventType}
+                  onChange={(e) => setEventType(e.target.value)}
+                  className="w-56"
+                >
+                  <option value="all">همهٔ انواع</option>
+                  {typeOptions.map((type) => (
+                    <option key={type} value={type}>
+                      {securityEventLabel(type)}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="event-search">جست‌وجو</Label>
+                <Input
+                  id="event-search"
+                  type="search"
+                  placeholder="نوع، کانال، کاربر یا جزئیات…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  className="w-56"
+                />
+              </div>
             </div>
-            <div className="space-y-1">
-              <Label htmlFor="type-filter">نوع رویداد</Label>
-              <Select
-                id="type-filter"
-                value={eventType}
-                onChange={(e) => setEventType(e.target.value)}
-                className="w-56"
-              >
-                <option value="all">همهٔ انواع</option>
-                {typeOptions.map((type) => (
-                  <option key={type} value={type}>
-                    {securityEventLabel(type)}
-                  </option>
-                ))}
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="event-search">جست‌وجو</Label>
-              <Input
-                id="event-search"
-                type="search"
-                placeholder="نوع، کانال، کاربر یا جزئیات…"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="w-56"
-              />
-            </div>
-          </div>
-        )}
-      </div>
+          ) : undefined
+        }
+      />
 
       {events.isPending ? (
         <LoadingState />

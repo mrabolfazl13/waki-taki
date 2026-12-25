@@ -7,6 +7,7 @@ import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 
 const livenessSchema = z.object({}).passthrough();
 
@@ -62,13 +63,11 @@ export default function NetworkDiagnosticsPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">عیب‌یابی شبکه</h1>
-        <p className="text-sm text-muted-foreground">
-          اندازه‌گیری واقعی رفت‌وبرگشت از همین مرورگر تا API بک‌اند؛ هیچ مقدار ساختگی یا کش‌شده‌ای نمایش داده
-          نمی‌شود.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="سیستم"
+        title="عیب‌یابی شبکه"
+        description="اندازه‌گیری واقعی رفت‌وبرگشت از همین مرورگر تا API بک‌اند؛ هیچ مقدار ساختگی یا کش‌شده‌ای نمایش داده نمی‌شود."
+      />
 
       <Card className="rounded-2xl">
         <CardHeader>

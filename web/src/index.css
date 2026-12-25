@@ -2,63 +2,113 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+@theme {
+  --color-background: hsl(195 30% 97%);
+  --color-foreground: hsl(222 35% 12%);
+  --color-card: hsl(0 0% 100%);
+  --color-card-foreground: hsl(222 35% 12%);
+  --color-muted: hsl(200 24% 93%);
+  --color-muted-foreground: hsl(218 15% 42%);
+  --color-border: hsl(200 22% 87%);
+  --color-primary: hsl(168 72% 27%);
+  --color-primary-foreground: hsl(0 0% 100%);
+  --color-brand-2: hsl(196 82% 42%);
+  --color-secondary: hsl(200 24% 93%);
+  --color-secondary-foreground: hsl(222 28% 18%);
+  --color-destructive: hsl(356 72% 46%);
+  --color-destructive-foreground: hsl(0 0% 100%);
+  --color-accent: hsl(168 52% 92%);
+  --color-accent-foreground: hsl(168 72% 20%);
+  --color-success: hsl(152 64% 32%);
+  --color-warning: hsl(32 92% 40%);
+  --radius-card: 1.25rem;
+  --shadow-card: 0 1px 2px hsl(222 40% 12% / 0.04), 0 18px 44px -28px hsl(222 40% 12% / 0.28);
+  --font-sans: "Vazirmatn Variable", "Vazirmatn", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+.dark {
+  --color-background: hsl(222 30% 7%);
+  --color-foreground: hsl(200 25% 94%);
+  --color-card: hsl(222 25% 10.5%);
+  --color-card-foreground: hsl(200 25% 94%);
+  --color-muted: hsl(222 18% 16%);
+  --color-muted-foreground: hsl(215 14% 64%);
+  --color-border: hsl(222 16% 21%);
+  --color-primary: hsl(166 78% 53%);
+  --color-primary-foreground: hsl(222 35% 8%);
+  --color-brand-2: hsl(196 90% 60%);
+  --color-secondary: hsl(222 18% 16%);
+  --color-secondary-foreground: hsl(200 25% 90%);
+  --color-destructive: hsl(356 72% 59%);
+  --color-destructive-foreground: hsl(0 0% 100%);
+  --color-accent: hsl(168 42% 16%);
+  --color-accent-foreground: hsl(166 78% 76%);
+  --color-success: hsl(152 64% 52%);
+  --color-warning: hsl(36 92% 58%);
+  --shadow-card: 0 1px 2px hsl(0 0% 0% / 0.35), 0 24px 48px -30px hsl(0 0% 0% / 0.7);
+}
+
+:root {
+  --glow-1: hsl(168 72% 27% / 0.14);
+  --glow-2: hsl(196 82% 42% / 0.12);
+  --grid-line: hsl(200 22% 87% / 0.55);
+}
+
+.dark {
+  --glow-1: hsl(166 78% 53% / 0.14);
+  --glow-2: hsl(196 90% 60% / 0.10);
+  --grid-line: hsl(222 16% 21% / 0.6);
+}
+
 html {
   color-scheme: light;
+  scroll-behavior: smooth;
 }
 
 html.dark {
   color-scheme: dark;
 }
 
-@theme {
-  --color-background: hsl(220 20% 98%);
-  --color-foreground: hsl(220 15% 12%);
-  --color-card: hsl(0 0% 100%);
-  --color-card-foreground: hsl(220 15% 12%);
-  --color-muted: hsl(220 14% 94%);
-  --color-muted-foreground: hsl(220 10% 42%);
-  --color-border: hsl(220 13% 88%);
-  --color-primary: hsl(221 70% 38%);
-  --color-primary-foreground: hsl(0 0% 100%);
-  --color-secondary: hsl(220 14% 94%);
-  --color-secondary-foreground: hsl(220 15% 20%);
-  --color-destructive: hsl(0 72% 44%);
-  --color-destructive-foreground: hsl(0 0% 100%);
-  --color-accent: hsl(221 60% 95%);
-  --color-accent-foreground: hsl(221 70% 30%);
-  --color-success: hsl(142 70% 32%);
-  --color-warning: hsl(32 90% 38%);
-  --radius-card: 1rem;
-}
-
-.dark {
-  --color-background: hsl(222 18% 10%);
-  --color-foreground: hsl(220 15% 92%);
-  --color-card: hsl(222 16% 13%);
-  --color-card-foreground: hsl(220 15% 92%);
-  --color-muted: hsl(222 14% 18%);
-  --color-muted-foreground: hsl(220 10% 62%);
-  --color-border: hsl(222 12% 24%);
-  --color-primary: hsl(221 70% 62%);
-  --color-primary-foreground: hsl(222 30% 10%);
-  --color-secondary: hsl(222 14% 18%);
-  --color-secondary-foreground: hsl(220 15% 88%);
-  --color-destructive: hsl(0 60% 55%);
-  --color-destructive-foreground: hsl(0 0% 100%);
-  --color-accent: hsl(222 40% 20%);
-  --color-accent-foreground: hsl(221 70% 80%);
-  --color-success: hsl(142 60% 50%);
-  --color-warning: hsl(32 85% 55%);
-}
-
 body {
+  min-height: 100vh;
   background-color: var(--color-background);
+  background-image:
+    radial-gradient(1100px 620px at 92% -8%, var(--glow-1), transparent 62%),
+    radial-gradient(900px 540px at -12% 108%, var(--glow-2), transparent 60%);
+  background-attachment: fixed;
   color: var(--color-foreground);
-  font-family: Vazirmatn, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  font-feature-settings: "ss01";
+  font-family: "Vazirmatn Variable", "Vazirmatn", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-feature-settings: "ss01", "ss02";
+  font-synthesis-weight: none;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
-/* Persian numerals look better tabular in stats */
+::selection {
+  background: var(--color-primary);
+  color: var(--color-primary-foreground);
+}
+
+/* Persian typography: no synthetic letter-spacing, readable line heights. */
+h1,
+h2,
+h3,
+h4 {
+  letter-spacing: -0.01em;
+  line-height: 1.45;
+}
+
+p {
+  line-height: 1.85;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+/* Persian numerals look better tabular in stats. */
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
@@ -66,4 +116,71 @@ body {
 *:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
+}
+
+/* Custom scrollbars that follow the theme. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--color-muted-foreground) 35%, transparent) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  background-color: color-mix(in oklab, var(--color-muted-foreground) 35%, transparent);
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes waveform {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.rise-in {
+  animation: rise-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wave-bar {
+  transform-origin: center;
+  animation: waveform 1.6s ease-in-out infinite;
+}
+
+/* Decorative grid used behind the shell header/hero panels. */
+.grid-texture {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

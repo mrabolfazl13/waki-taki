@@ -8,6 +8,7 @@ import { Label, Select } from "../components/ui/input";
 import { Badge } from "../components/ui/badge";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { PageHeader } from "../components/ui/page-header";
 import { useUsers } from "../lib/queries";
 import { roleFa, statusFa } from "../lib/labels";
 
@@ -53,13 +54,11 @@ export default function AdminRolesPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">نقش‌های مدیر</h1>
-        <p className="text-sm text-muted-foreground">
-          تعیین نقش از طریق POST /admin/roles؛ نقش‌ها همان enum سطح حساب («کاربر» یا «مدیر سیستم») هستند و
-          جدول مجوز جداگانه‌ای برای هر نقش وجود ندارد.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="امنیت"
+        title="نقش‌های مدیر"
+        description="تعیین نقش از طریق POST /admin/roles؛ نقش‌ها همان enum سطح حساب («کاربر» یا «مدیر سیستم») هستند و جدول مجوز جداگانه‌ای برای هر نقش وجود ندارد."
+      />
 
       <Card className="rounded-2xl">
         <CardHeader>
