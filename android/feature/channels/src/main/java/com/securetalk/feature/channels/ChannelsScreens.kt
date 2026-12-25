@@ -69,25 +69,34 @@ class ChannelsViewModel @Inject constructor(
     val joinResult: StateFlow<ChannelInfo?> = _joinResult.asStateFlow()
 
     fun createChannel(name: String) {
-        if (name.isBlank()) return
+        if (name.isBlank() || _busy.value) return
         _busy.value = true
+        _error.value = null
+        _joinResult.value = null
         viewModelScope.launch {
-            channelManager.createChannel(name)
+            channelManager.createChannel(name.trim())
                 .onSuccess { _joinResult.value = it }
-                .onFailure { _error.value = it.message }
+                .onFailure { _error.value = it.message ?: "ساخت کانال ناموفق بود؛ اتصال را بررسی کنید" }
             _busy.value = false
         }
     }
 
     fun join(code: String) {
-        if (code.isBlank()) return
+        if (code.isBlank() || _busy.value) return
         _busy.value = true
+        _error.value = null
+        _joinResult.value = null
         viewModelScope.launch {
             channelManager.joinChannel(code.trim())
                 .onSuccess { _joinResult.value = it }
                 .onFailure { _error.value = it.message ?: "دعوت نامعتبر است یا سرور در دسترس نیست" }
             _busy.value = false
         }
+    }
+
+    /** Clear the one-shot result after navigating so returning never re-navigates. */
+    fun consumeJoinResult() {
+        _joinResult.value = null
     }
 
     fun createInvite(channelId: String) {
@@ -107,7 +116,8 @@ class ChannelsViewModel @Inject constructor(
 
 @Composable
 fun CreateChannelScreen(
-    onCreated: (String) -> Unit,
+    onCreated: (String, String) -> Unit,
+    onBack: () -> Unit = {},
     viewModel: ChannelsViewModel = hiltViewModel(),
 ) {
     val joinResult by viewModel.joinResult.collectAsState()
@@ -120,7 +130,7 @@ fun CreateChannelScreen(
             .padding(vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        StTopBar(title = "ساخت کانال")
+        StTopBar(title = "ساخت کانال", onBack = onBack)
         Spacer(Modifier.height(8.dp))
         StCard(Modifier.padding(horizontal = 16.dp)) {
             StTextField(value = name, onValueChange = { name = it }, label = "نام کانال")
@@ -139,14 +149,18 @@ fun CreateChannelScreen(
     }
 
     LaunchedEffect(joinResult) {
-        joinResult?.let { onCreated(it.id.value) }
+        joinResult?.let {
+            viewModel.consumeJoinResult()
+            onCreated(it.id.value, it.name)
+        }
     }
 }
 
 @Composable
 fun JoinChannelScreen(
     prefillCode: String = "",
-    onJoined: (String) -> Unit,
+    onJoined: (String, String) -> Unit,
+    onBack: () -> Unit = {},
     viewModel: ChannelsViewModel = hiltViewModel(),
 ) {
     val joinResult by viewModel.joinResult.collectAsState()
@@ -159,7 +173,7 @@ fun JoinChannelScreen(
             .padding(vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        StTopBar(title = "ورود با دعوت")
+        StTopBar(title = "ورود با دعوت", onBack = onBack)
         Spacer(Modifier.height(8.dp))
         StCard(Modifier.padding(horizontal = 16.dp)) {
             StTextField(
@@ -183,7 +197,10 @@ fun JoinChannelScreen(
     }
 
     LaunchedEffect(joinResult) {
-        joinResult?.let { onJoined(it.id.value) }
+        joinResult?.let {
+            viewModel.consumeJoinResult()
+            onJoined(it.id.value, it.name)
+        }
     }
 }
 
@@ -192,6 +209,7 @@ fun JoinChannelScreen(
 fun ChannelInviteScreen(
     channelId: String,
     onDone: () -> Unit = {},
+    onBack: () -> Unit = {},
     viewModel: ChannelsViewModel = hiltViewModel(),
 ) {
     val invite by viewModel.createdInvite.collectAsState()
@@ -208,7 +226,7 @@ fun ChannelInviteScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        StTopBar(title = "دعوت به کانال")
+        StTopBar(title = "دعوت به کانال", onBack = onBack)
         Spacer(Modifier.height(16.dp))
         val payload = invite?.qrPayload
         if (payload != null) {

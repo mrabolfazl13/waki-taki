@@ -24,8 +24,12 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.securetalk.core.common.domain.ChannelManager
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import com.securetalk.core.common.domain.AudioEngine
+import com.securetalk.core.common.domain.CommunicationTransport
 import com.securetalk.core.common.domain.ConnectionMonitor
+import com.securetalk.core.common.domain.PushToTalkController
 import com.securetalk.core.common.model.ConnectionState
 import com.securetalk.core.database.data.SettingsRepository
 import com.securetalk.core.design.StAvatar
@@ -38,20 +42,31 @@ import com.securetalk.core.design.StSectionLabel
 import com.securetalk.core.design.StSwitch
 import com.securetalk.core.design.StTextField
 import com.securetalk.core.design.StTopBar
+import com.securetalk.core.design.labelFa
 import com.securetalk.core.design.stTokens
 import com.securetalk.core.network.impl.AuthRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+/** Normalizes user-entered server URLs to a clean http(s) origin (no trailing /api/v1). */
+fun normalizeServerUrl(raw: String): String = SettingsRepository.normalizeServerUrl(raw)
 
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     private val settings: SettingsRepository,
     private val auth: AuthRepository,
     val connectionMonitor: ConnectionMonitor,
+    private val ptt: PushToTalkController,
+    private val audioEngine: AudioEngine,
+    private val transport: CommunicationTransport,
 ) : ViewModel() {
 
     val settingsFlow: StateFlow<SettingsRepository.Settings> =
@@ -59,14 +74,53 @@ class SettingsViewModel @Inject constructor(
 
     val session: StateFlow<com.securetalk.core.network.impl.SessionInfo> = auth.session
 
-    fun setDisplayName(name: String) = viewModelScope.launch { settings.setDisplayName(name) }
-    fun setApiBaseUrl(url: String) = viewModelScope.launch { settings.setApiBaseUrl(url) }
+    private val _saving = MutableStateFlow(false)
+    val saving: StateFlow<Boolean> = _saving.asStateFlow()
+
+    private val _savedMessage = MutableStateFlow<String?>(null)
+    val savedMessage: StateFlow<String?> = _savedMessage.asStateFlow()
+    private var toastJob: Job? = null
+
+    private fun showSaved(text: String) {
+        _savedMessage.value = text
+        toastJob?.cancel()
+        toastJob = viewModelScope.launch {
+            delay(2_500)
+            _savedMessage.value = null
+        }
+    }
+
+    fun setDisplayName(name: String) = viewModelScope.launch {
+        if (_saving.value) return@launch
+        _saving.value = true
+        runCatching { settings.setDisplayName(name.trim()) }
+            .onSuccess { showSaved("نام ذخیره شد ✓") }
+            .onFailure { showSaved("ذخیره ناموفق بود") }
+        _saving.value = false
+    }
+
+    fun setApiBaseUrl(url: String) = viewModelScope.launch {
+        if (_saving.value) return@launch
+        _saving.value = true
+        val normalized = normalizeServerUrl(url)
+        runCatching { settings.setApiBaseUrl(normalized) }
+            .onSuccess { showSaved("آدرس سرور ذخیره شد: $normalized") }
+            .onFailure { showSaved("ذخیره آدرس ناموفق بود") }
+        _saving.value = false
+    }
+
     fun setDefaultSpeaker(value: Boolean) = viewModelScope.launch { settings.setDefaultSpeaker(value) }
     fun setDiagnostics(value: Boolean) = viewModelScope.launch { settings.setDiagnosticsEnabled(value) }
 
     fun logout(onDone: () -> Unit) {
         viewModelScope.launch {
-            auth.logout()
+            // Stop audio capture/playback, floor lease and sockets BEFORE clearing
+            // the session token; otherwise PttSessionService kept holding the mic.
+            runCatching { ptt.release() }
+            runCatching { audioEngine.stopCapture() }
+            runCatching { audioEngine.stopPlayback() }
+            runCatching { transport.disconnect() }
+            runCatching { auth.logout() }
             onDone()
         }
     }
@@ -79,6 +133,8 @@ fun SettingsScreen(
     onGoDevices: () -> Unit,
     onGoDiagnostics: () -> Unit,
     onGoSecurity: () -> Unit,
+    onBack: () -> Unit = {},
+    onStopPttService: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settingsFlow.collectAsState()
@@ -86,6 +142,9 @@ fun SettingsScreen(
     var url by remember(settings.apiBaseUrl) { mutableStateOf(settings.apiBaseUrl) }
     val connection by viewModel.connectionMonitor.state.collectAsState()
     val session by viewModel.session.collectAsState()
+    val saving by viewModel.saving.collectAsState()
+    val savedMessage by viewModel.savedMessage.collectAsState()
+    var confirmLogout by remember { mutableStateOf(false) }
     val t = stTokens()
     val online = connection == ConnectionState.ONLINE_CONNECTED
 
@@ -94,7 +153,7 @@ fun SettingsScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        StTopBar(title = "تنظیمات")
+        StTopBar(title = "تنظیمات", onBack = onBack)
 
         // ---- identity ------------------------------------------------------------
         StCard(
@@ -109,7 +168,7 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        "connection · ${connection.name.lowercase()}",
+                        "وضعیت اتصال: ${connection.labelFa()}",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (online) t.emerald else t.greyText,
                     )
@@ -121,14 +180,29 @@ fun SettingsScreen(
         StCard(Modifier.padding(horizontal = 16.dp)) {
             StTextField(value = name, onValueChange = { name = it }, label = "نام نمایشی")
             Spacer(Modifier.height(10.dp))
-            StButton("ذخیره نام", { viewModel.setDisplayName(name) }, compact = true)
+            StButton("ذخیره نام", { viewModel.setDisplayName(name) }, enabled = !saving, compact = true)
         }
 
         StSectionLabel("شبکه")
         StCard(Modifier.padding(horizontal = 16.dp)) {
-            StTextField(value = url, onValueChange = { url = it }, label = "آدرس سرور (‎/api/v1)‎")
+            StTextField(value = url, onValueChange = { url = it }, label = "آدرس سرور")
+            Text(
+                "آدرس خالص دامنه کافی است؛ /api/v1 در صورت نیاز خودکار اضافه می‌شود.",
+                style = MaterialTheme.typography.labelSmall,
+                color = t.greyText,
+            )
             Spacer(Modifier.height(10.dp))
-            StButton("ذخیره سرور", { viewModel.setApiBaseUrl(url) }, compact = true)
+            StButton("ذخیره سرور", { viewModel.setApiBaseUrl(url) }, enabled = !saving, compact = true)
+        }
+
+        savedMessage?.let { msg ->
+            Spacer(Modifier.height(8.dp))
+            Text(
+                msg,
+                color = t.emerald,
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = 20.dp),
+            )
         }
         Row(
             Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
@@ -161,17 +235,38 @@ fun SettingsScreen(
         Spacer(Modifier.height(16.dp))
         StButton(
             "خروج از حساب",
-            { viewModel.logout(onLogout) },
+            { confirmLogout = true },
             Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
             style = StButtonStyle.Danger,
         )
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("خروج از حساب؟") },
+            text = { Text("اتصال صدا و سرویس پیش‌زمینه متوقف می‌شوند و برای استفادهٔ دوباره باید دوباره وارد حساب شوید.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmLogout = false
+                        onStopPttService()
+                        viewModel.logout(onLogout)
+                    },
+                ) { Text("خروج", color = t.txRed) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLogout = false }) { Text("انصراف") }
+            },
+        )
     }
 }
 
 /** Audio settings: codec + audio path documentation and speaker toggle. */
 @Composable
 fun AudioSettingsScreen(
+    onBack: () -> Unit = {},
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settingsFlow.collectAsState()
@@ -181,12 +276,12 @@ fun AudioSettingsScreen(
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
     ) {
-        StTopBar(title = "صدا")
+        StTopBar(title = "صدا", onBack = onBack)
         StSectionLabel("کدک")
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.teal) {
             Text(
-                "Opus با MediaCodec روی اندروید ۱۰ به بالا (API 29). گوشی‌های API 26-28 از " +
-                    "جایگزین AAC-LC استفاده می‌کنند — هر کانال در هر دوره یک کدک انتخاب می‌کند.",
+                "IMA ADPCM مونو ۴۸ کیلوهرتز با فریم‌های مستقل ۲۰ میلی‌ثانیه (بدون وابستگی به MediaCodec " +
+                    "و بدون تأخیر اولیهٔ راه‌اندازی). هر فریم بدون نیاز به فریم قبلی رمزگشایی می‌شود.",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

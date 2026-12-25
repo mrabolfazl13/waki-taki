@@ -639,3 +639,10 @@ fetch & pick channel -> wait approval -> dumped back to online Home). Replaced w
 - Fixed `LocalTransport.updateEndpoint` silently keeping the old socket when already
   CONNECTED, and set active channel before `confirmSwitchToLocal`. Also `onLeave`
   resets `ModeHolder.useLocal` via `AppStartViewModel.resetToOnlineRouting()`.
+
+
+## 0.6.0 (versionCode 17) — فاز ۱ برنامهٔ جامع بهبود (P0 + UX فوری) — 2026-12-25
+- **قانون نسخه:** minor += تعداد فیچرهای نسخه (۵ فیچر UX → `0.1.15` به `0.6.0`)، patch = 0، versionCode = 17.
+- **P0 فنی:** T1-1 (`queuePosition > 0` + `JsonNull` در `LocalHostServer`)، T1-2 (بستن سوکت قبلی هنگام جایگزینی + `sessions.remove(deviceId, this)` محافظت‌شده + پاکسازی کامل `stop()` شامل `floor.reset()`)، T1-3 (`_pendingJoins.update` + سقف ۵۰ + ۱ join در ۲ ثانیه هر سوکت)، T1-4 (throttle لاگ امنیتی با Redis `SET NX EX 10` در بک‌اند).
+- **UX:** U1-1..U1-5 (فلش برگشت همهٔ صفحات فرعی، ورود مستقیم ساخت/پیوستن به PTT با `consumeJoinResult` و `transport.setActiveChannel` در `openChannel`، `Labels.kt` فارسی، بازخورد ذخیره/نرمال‌سازی URL/دیالوگ خروج امن، رفرش `ON_RESUME` خانه).
+- **تست:** بک‌اند `66 passed, 1 skipped` (۲ تست جدید `test_security_throttle.py`)؛ اندروید تست‌های جدید `press_denied_with_minus_one...`، ۳ تست جدید در `LocalHostServerRelayTest` و ۴ تست `SettingsUrlNormalizationTest` سبز.

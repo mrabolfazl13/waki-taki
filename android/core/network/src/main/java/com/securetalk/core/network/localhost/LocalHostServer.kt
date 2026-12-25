@@ -26,8 +26,10 @@ import kotlinx.coroutines.channels.ClosedReceiveChannelException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -182,6 +184,9 @@ class LocalHostServer(
         deviceChannels.clear()
         deviceBundles.clear()
         hostChannels.clear()
+        deviceNames.clear()
+        revokedMembers.clear()
+        floor.reset()
         _pendingJoins.value = emptyList()
     }
 
@@ -236,11 +241,18 @@ class LocalHostServer(
                     close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "missing device_id"))
                     return@webSocket
                 }
-                sessions[deviceId] = this
+                // A reconnect from the same device replaces its previous socket.
+                // Close the old socket, and never let its `finally` wipe the new
+                // session's channels/bundles/presence (compare-and-remove below).
+                val previous = sessions.put(deviceId, this)
+                if (previous != null && previous != this) {
+                    runCatching { previous.close(CloseReason(1000, "replaced by newer session")) }
+                }
+                val joinGate = AtomicLong(0L)
                 try {
                     for (frame in incoming) {
                         when (frame) {
-                            is Frame.Text -> handleText(deviceId, frame.readText())
+                            is Frame.Text -> handleText(deviceId, frame.readText(), joinGate)
                             is Frame.Binary -> handleBinary(deviceId, frame.readBytes())
                             else -> Unit
                         }
@@ -248,17 +260,18 @@ class LocalHostServer(
                 } catch (_: ClosedReceiveChannelException) {
                     // normal disconnect
                 } finally {
-                    sessions.remove(deviceId, this)
-                    deviceChannels.remove(deviceId)
-                    deviceBundles.remove(deviceId)
-                    removePendingForDevice(deviceId)
-                    handleDeviceLeft(deviceId)
+                    if (sessions.remove(deviceId, this)) {
+                        deviceChannels.remove(deviceId)
+                        deviceBundles.remove(deviceId)
+                        removePendingForDevice(deviceId)
+                        handleDeviceLeft(deviceId)
+                    }
                 }
             }
         }
     }
 
-    private suspend fun handleText(senderId: String, text: String) {
+    private suspend fun handleText(senderId: String, text: String, joinGate: AtomicLong? = null) {
         val obj = try {
             json.parseToJsonElement(text).jsonObject
         } catch (_: Exception) {
@@ -271,7 +284,10 @@ class LocalHostServer(
         fun long(key: String): Long? = data[key]?.jsonPrimitive?.content?.toLongOrNull()
 
         when (type) {
-            "ping" -> sendTo(senderId, """{"type":"pong","data":{}}""")
+            "ping" -> sendTo(senderId, buildJsonObject {
+                put("type", "pong")
+                put("data", buildJsonObject {})
+            }.toString())
 
             "join.request.decision" -> {
                 // Reserved for a remote operator; the local UI uses approve()/deny().
@@ -296,6 +312,21 @@ class LocalHostServer(
                     // Legacy clients (no approval protocol) keep working.
                     acceptJoin(senderId, channelId)
                 } else {
+                    val now = System.currentTimeMillis()
+                    if (joinGate != null) {
+                        val last = joinGate.get()
+                        if (now - last < JOIN_RATE_LIMIT_MS) {
+                            DiagLog.w(TAG, "join rate-limited from ${senderId.take(8)} (${now - last}ms since last)")
+                            return
+                        }
+                        joinGate.set(now)
+                    }
+                    if (_pendingJoins.value.none { it.deviceId == senderId } &&
+                        _pendingJoins.value.size >= MAX_PENDING_JOINS
+                    ) {
+                        DiagLog.w(TAG, "join queue full ($MAX_PENDING_JOINS) — dropping ${senderId.take(8)}")
+                        return
+                    }
                     val request = PendingJoin(
                         requestId = requestId,
                         deviceId = senderId,
@@ -305,8 +336,16 @@ class LocalHostServer(
                             sharedChannels.firstOrNull { it.id == channelId }?.name ?: "کانال محلی"
                         },
                     )
-                    _pendingJoins.value = (_pendingJoins.value.filterNot { it.deviceId == senderId } + request)
-                    sendTo(senderId, """{"type":"join.pending","data":{"request_id":"$requestId"}}""")
+                    _pendingJoins.update { current ->
+                        (current.filterNot { it.deviceId == senderId } + request).takeLast(MAX_PENDING_JOINS)
+                    }
+                    sendTo(
+                        senderId,
+                        buildJsonObject {
+                            put("type", "join.pending")
+                            put("data", buildJsonObject { put("request_id", requestId) })
+                        }.toString(),
+                    )
                     DiagLog.i(TAG, "join pending: device=${senderId.take(8)} channel=$channelId request=$requestId (waiting for host approval)")
                 }
             }
@@ -314,17 +353,11 @@ class LocalHostServer(
             "floor.request" -> {
                 val channelId = str("channel_id")
                 if (isRevoked(channelId, senderId)) {
-                    sendTo(
-                        senderId,
-                        """{"type":"floor.denied","data":{"channel_id":"$channelId","reason":"revoked","holder_device_id":"","queue_position":-1}}""",
-                    )
+                    sendTo(senderId, floorDeniedJson(channelId, "revoked", "", null))
                     return
                 }
                 if (!hasJoined(senderId, channelId)) {
-                    sendTo(
-                        senderId,
-                        """{"type":"floor.denied","data":{"channel_id":"$channelId","reason":"not_approved","holder_device_id":"","queue_position":-1}}""",
-                    )
+                    sendTo(senderId, floorDeniedJson(channelId, "not_approved", "", null))
                     return
                 }
                 val result = floor.request(channelId, senderId)
@@ -337,7 +370,12 @@ class LocalHostServer(
                     DiagLog.i(TAG, "floor DENIED to ${senderId.take(8)} on $channelId reason=${result.reason} queue=${result.queuePosition}")
                     sendTo(
                         senderId,
-                        """{"type":"floor.denied","data":{"channel_id":"$channelId","reason":"${result.reason}","holder_device_id":"${floor.state(channelId).holder}","queue_position":${result.queuePosition ?: -1}}}""",
+                        floorDeniedJson(
+                            channelId = channelId,
+                            reason = result.reason ?: "busy",
+                            holder = floor.state(channelId).holder.orEmpty(),
+                            queuePosition = result.queuePosition?.takeIf { it > 0 },
+                        ),
                     )
                 }
             }
@@ -347,7 +385,13 @@ class LocalHostServer(
                 if (!hasJoined(senderId, channelId)) return
                 val next = floor.release(channelId, senderId)
                 broadcastAll(
-                    """{"type":"floor.released","data":{"channel_id":"$channelId","previous_holder":"$senderId"}}""",
+                    buildJsonObject {
+                        put("type", "floor.released")
+                        put("data", buildJsonObject {
+                            put("channel_id", channelId)
+                            put("previous_holder", senderId)
+                        })
+                    }.toString(),
                 )
                 if (next != null) {
                     val state = floor.state(channelId)
@@ -599,9 +643,12 @@ class LocalHostServer(
 
     /** Host operator accepts a pending request. */
     fun approve(requestId: String): Result<Unit> {
-        val request = _pendingJoins.value.firstOrNull { it.requestId == requestId }
-            ?: return Result.failure(IllegalArgumentException("درخواست یافت نشد"))
-        _pendingJoins.value = _pendingJoins.value.filterNot { it.requestId == requestId }
+        var removed: PendingJoin? = null
+        _pendingJoins.update { list ->
+            removed = list.firstOrNull { it.requestId == requestId }
+            list.filterNot { it.requestId == requestId }
+        }
+        val request = removed ?: return Result.failure(IllegalArgumentException("درخواست یافت نشد"))
         DiagLog.i(TAG, "APPROVED join request=$requestId device=${request.deviceId.take(8)} channel=${request.channelId}")
         acceptJoin(request.deviceId, request.channelId)
         scope.launch {
@@ -622,9 +669,12 @@ class LocalHostServer(
 
     /** Host operator rejects a pending request. */
     fun deny(requestId: String, reason: String = "رد شد توسط میزبان"): Result<Unit> {
-        val request = _pendingJoins.value.firstOrNull { it.requestId == requestId }
-            ?: return Result.failure(IllegalArgumentException("درخواست یافت نشد"))
-        _pendingJoins.value = _pendingJoins.value.filterNot { it.requestId == requestId }
+        var removed: PendingJoin? = null
+        _pendingJoins.update { list ->
+            removed = list.firstOrNull { it.requestId == requestId }
+            list.filterNot { it.requestId == requestId }
+        }
+        val request = removed ?: return Result.failure(IllegalArgumentException("درخواست یافت نشد"))
         scope.launch {
             sendTo(
                 request.deviceId,
@@ -641,7 +691,7 @@ class LocalHostServer(
     }
 
     private fun removePendingForDevice(deviceId: String) {
-        _pendingJoins.value = _pendingJoins.value.filterNot { it.deviceId == deviceId }
+        _pendingJoins.update { list -> list.filterNot { it.deviceId == deviceId } }
     }
 
     private suspend fun handleBinary(senderId: String, bytes: ByteArray) {
@@ -737,8 +787,52 @@ class LocalHostServer(
         floor.onDeviceLeft(deviceId).forEach { (channelId, _) ->
             broadcastAll(floorEventJson(channelId, "idle", null))
         }
-        broadcastAll("""{"type":"presence.update","data":{"channel_id":"","device_id":"$deviceId","state":"offline"}}""")
+        broadcastAll(
+            buildJsonObject {
+                put("type", "presence.update")
+                put("data", buildJsonObject {
+                    put("channel_id", "")
+                    put("device_id", deviceId)
+                    put("state", "offline")
+                })
+            }.toString(),
+        )
     }
+
+    private fun floorDeniedJson(channelId: String, reason: String, holder: String, queuePosition: Int?) =
+        buildJsonObject {
+            put("type", "floor.denied")
+            put("data", buildJsonObject {
+                put("channel_id", channelId)
+                put("reason", reason)
+                if (holder.isBlank()) put("holder_device_id", JsonNull) else put("holder_device_id", holder)
+                if (queuePosition != null && queuePosition > 0) {
+                    put("queue_position", queuePosition)
+                } else {
+                    put("queue_position", JsonNull)
+                }
+            })
+        }.toString()
+
+    private fun grantedJson(channelId: String, holder: String, leaseExpiresMs: Long) =
+        buildJsonObject {
+            put("type", "floor.granted")
+            put("data", buildJsonObject {
+                put("channel_id", channelId)
+                put("holder_device_id", holder)
+                put("lease_expires_ms", leaseExpiresMs)
+            })
+        }.toString()
+
+    private fun floorEventJson(channelId: String, state: String, holder: String?) =
+        buildJsonObject {
+            put("type", "floor.event")
+            put("data", buildJsonObject {
+                put("channel_id", channelId)
+                put("state", state)
+                if (holder == null) put("holder_device_id", JsonNull) else put("holder_device_id", holder)
+            })
+        }.toString()
 
     private fun joinedJson(channelId: String, deviceId: String) =
         buildJsonObject {
@@ -792,12 +886,6 @@ class LocalHostServer(
             })
         }.toString()
 
-    private fun grantedJson(channelId: String, holder: String, leaseExpiresMs: Long) =
-        """{"type":"floor.granted","data":{"channel_id":"$channelId","holder_device_id":"$holder","lease_expires_ms":$leaseExpiresMs}}"""
-
-    private fun floorEventJson(channelId: String, state: String, holder: String?) =
-        """{"type":"floor.event","data":{"channel_id":"$channelId","state":"$state","holder_device_id":${holder?.let { "\"$it\"" } ?: "null"}}}"""
-
     private suspend fun sendTo(deviceId: String, text: String) {
         sessions[deviceId]?.send(Frame.Text(text))
     }
@@ -821,6 +909,8 @@ class LocalHostServer(
 
     companion object {
         const val NSD_FALLBACK_PORT = 53317
+        const val MAX_PENDING_JOINS = 50
+        const val JOIN_RATE_LIMIT_MS = 2_000L
         private const val TAG = "Host"
 
         /** Counted register of packets the host actually fanned out to at least one peer. */

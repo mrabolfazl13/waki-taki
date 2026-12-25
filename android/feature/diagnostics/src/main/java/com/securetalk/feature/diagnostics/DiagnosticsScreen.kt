@@ -27,6 +27,7 @@ import com.securetalk.core.design.StCard
 import com.securetalk.core.design.StColors
 import com.securetalk.core.design.StChip
 import com.securetalk.core.design.StTopBar
+import com.securetalk.core.design.labelFa
 import com.securetalk.core.design.stTokens
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -88,6 +89,7 @@ object NsdProbeLabels {
 /** Diagnostics screen: §8 transition log + manual NSD probe + targets (§9). */
 @Composable
 fun DiagnosticsScreen(
+    onBack: () -> Unit = {},
     viewModel: DiagnosticsViewModel = hiltViewModel(),
 ) {
     val state by viewModel.connectionState.collectAsState()
@@ -101,9 +103,10 @@ fun DiagnosticsScreen(
     ) {
         StTopBar(
             title = "عیب‌یابی",
+            onBack = onBack,
             trailing = {
                 StChip(
-                    state.name.lowercase(),
+                    state.labelFa(),
                     accent = if (state == ConnectionState.ONLINE_CONNECTED) t.emerald else t.amber,
                 )
             },

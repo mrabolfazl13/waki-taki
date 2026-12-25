@@ -59,6 +59,8 @@ import com.securetalk.core.design.StChip
 import com.securetalk.core.design.StTopBar
 import com.securetalk.core.design.StateBlock
 import com.securetalk.core.design.faNum
+import com.securetalk.core.design.floorReasonFa
+import com.securetalk.core.design.labelFa
 import com.securetalk.core.design.OfflineBanner
 import com.securetalk.core.design.stTokens
 import com.securetalk.core.permissions.RequestPermissions
@@ -158,7 +160,7 @@ fun ActiveChannelScreen(
                                     text = {
                                         Text(
                                             (if (option == route) "✓ " else "") +
-                                                "مسیر صدا: " + option.name.lowercase().replaceFirstChar { it.uppercase() },
+                                                "مسیر صدا: " + option.labelFa(),
                                         )
                                     },
                                     onClick = { menuOpen = false; viewModel.setRoute(option) },
@@ -217,7 +219,7 @@ fun ActiveChannelScreen(
                     if (fs.isMine) "شما در حال صحبت هستید" else "در حال صحبت · ${holderName(members, fs.holderDeviceId)}"
                 is FloorState.Queued -> "در صف صحبت (نوبت ${fs.position.faNum()})"
                 is FloorState.Requesting -> "درخواست کف صحبت..."
-                is FloorState.Denied -> "رد شد · ${fs.reason}"
+                is FloorState.Denied -> floorReasonFa(fs.reason)
                 FloorState.Idle -> remoteSpeaker
                     ?.let { "در حال صحبت · ${holderName(members, it)} — صبر کنید تا کف آزاد شود" }
                     ?: "کف صحبت آزاد است"

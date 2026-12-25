@@ -82,7 +82,7 @@ class SecurityViewModel @Inject constructor(
     fun resetSessions() {
         viewModelScope.launch {
             sessionManager.resetAll()
-            _action.value = "All pairwise sessions dropped. They will re-establish (X3DH) on next use."
+            _action.value = "همهٔ نشست‌های جفتی پاک شدند و هنگام استفادهٔ بعدی دوباره برقرار می‌شوند."
         }
     }
 
@@ -94,6 +94,7 @@ class SecurityViewModel @Inject constructor(
 @Composable
 fun SecurityOverviewScreen(
     onVerifyKeys: () -> Unit,
+    onBack: () -> Unit = {},
     viewModel: SecurityViewModel = hiltViewModel(),
 ) {
     val overview by viewModel.overview.collectAsState()
@@ -107,13 +108,14 @@ fun SecurityOverviewScreen(
     ) {
         StTopBar(
             title = "امنیت",
+            onBack = onBack,
             trailing = { StChip("رمز سرتاسری AES-256-GCM", accent = t.emerald) },
         )
         Spacer(Modifier.height(4.dp))
         val o = overview
         if (o == null) {
             StCard(Modifier.padding(horizontal = 16.dp)) {
-                Text("Loading security overview…", style = MaterialTheme.typography.bodyMedium, color = t.greyText)
+                Text("در حال بارگذاری اطلاعات امنیتی…", style = MaterialTheme.typography.bodyMedium, color = t.greyText)
             }
         } else {
             StCard(Modifier.padding(horizontal = 16.dp), accent = t.emerald) {
@@ -153,6 +155,7 @@ fun SecurityOverviewScreen(
 @Composable
 fun KeyVerificationScreen(
     remoteFingerprint: String,
+    onBack: () -> Unit = {},
     viewModel: SecurityViewModel = hiltViewModel(),
 ) {
     val overview by viewModel.overview.collectAsState()
@@ -163,7 +166,7 @@ fun KeyVerificationScreen(
             .padding(vertical = 24.dp),
         verticalArrangement = Arrangement.Center,
     ) {
-        StTopBar(title = "تأیید کلیدها")
+        StTopBar(title = "تأیید کلیدها", onBack = onBack)
         Spacer(Modifier.height(8.dp))
         StCard(Modifier.padding(horizontal = 16.dp), accent = t.amber) {
             Text(

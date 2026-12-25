@@ -56,7 +56,7 @@ class DevicesViewModel @Inject constructor(
             _loading.value = true
             runCatching { api.myDevices() }
                 .onSuccess { _devices.value = it }
-                .onFailure { _error.value = it.message ?: "Could not load devices (offline?)" }
+                .onFailure { _error.value = "بارگذاری دستگاه‌ها ممکن نشد؛ اتصال اینترنت را بررسی کنید" }
             _loading.value = false
         }
     }
@@ -73,6 +73,7 @@ class DevicesViewModel @Inject constructor(
 /** Devices screen: registered devices with identity keys, revoke support (§5). */
 @Composable
 fun DevicesScreen(
+    onBack: () -> Unit = {},
     viewModel: DevicesViewModel = hiltViewModel(),
 ) {
     val devices by viewModel.devices.collectAsState()
@@ -83,15 +84,19 @@ fun DevicesScreen(
 
     val t = stTokens()
     Column(Modifier.fillMaxSize()) {
-        StTopBar(title = "دستگاه‌ها", trailing = { StChip("${devices.size} REGISTERED") })
+        StTopBar(
+            title = "دستگاه‌ها",
+            onBack = onBack,
+            trailing = { StChip("${devices.size} دستگاه") },
+        )
         error?.let {
             Text(it, color = t.txRed, modifier = Modifier.padding(horizontal = 16.dp))
         }
         when {
-            loading -> StateBlock(title = "Loading devices...", loading = true)
+            loading -> StateBlock(title = "در حال بارگذاری دستگاه‌ها…", loading = true)
             devices.isEmpty() -> StateBlock(
                 title = "هیچ دستگاهی ثبت نشده",
-                detail = "Devices register identity keys and prekeys when you sign in.",
+                detail = "هنگام ورود به حساب، کلید هویت دستگاه در سرور ثبت می‌شود.",
                 actionLabel = "تلاش مجدد",
                 onAction = viewModel::load,
             )
@@ -106,7 +111,7 @@ fun DevicesScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            "identity: ${device.identity_pubkey.take(16)}…",
+                            "کلید هویت: ${device.identity_pubkey.take(16)}…",
                             style = MaterialTheme.typography.labelSmall,
                             color = t.teal,
                         )

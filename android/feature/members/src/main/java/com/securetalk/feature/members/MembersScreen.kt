@@ -85,6 +85,7 @@ class MembersViewModel @Inject constructor(
 fun MembersScreen(
     channelId: String,
     onInvite: (String) -> Unit,
+    onBack: () -> Unit = {},
     viewModel: MembersViewModel = hiltViewModel(),
 ) {
     val members by viewModel.members.collectAsState()
@@ -97,6 +98,7 @@ fun MembersScreen(
     Column(Modifier.fillMaxSize()) {
         StTopBar(
             title = "اعضا",
+            onBack = onBack,
             trailing = { StChip("${members.size}/20") },
         )
 

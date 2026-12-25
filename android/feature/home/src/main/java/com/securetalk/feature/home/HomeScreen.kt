@@ -76,8 +76,12 @@ class HomeViewModel @Inject constructor(
         connectionMonitor.pendingDecision
 
     init {
-        viewModelScope.launch { channelManager.refresh() }
+        refreshChannels()
         viewModelScope.launch { connectionMonitor.start() }
+    }
+
+    fun refreshChannels() {
+        viewModelScope.launch { channelManager.refresh() }
     }
 
     fun selectChannel(id: String, onReady: () -> Unit) {
@@ -120,6 +124,17 @@ fun HomeScreen(
     val decision by viewModel.pendingDecision.collectAsState()
     val t = stTokens()
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    // Home stays alive on the back stack while the user is in a channel or invite
+    // screen; refresh the roster whenever Home resumes instead of showing stale data.
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) viewModel.refreshChannels()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val online = connection == ConnectionState.ONLINE_CONNECTED || connection == ConnectionState.LOCAL_AVAILABLE
     val degraded = connection == ConnectionState.DEGRADED || connection == ConnectionState.RECONNECTING

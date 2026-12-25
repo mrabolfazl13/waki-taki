@@ -100,6 +100,53 @@ class PushToTalkRecoveryTest {
         assertTrue(!controller.transmitting.value)
     }
 
+    @Test
+    fun press_denied_with_minus_one_queue_position_is_denied_not_queued() = runTest {
+        val transport = DenyFakeTransport(channel, own, queuePosition = -1, reason = "not_approved")
+        val controller = DefaultPushToTalkController(
+            transport = transport,
+            audioEngine = FakeAudioEngine(),
+            groupKeyManager = FakeGroupKeys(),
+            ownDeviceId = own,
+            scope = this,
+        )
+        controller.setActiveChannel(channel)
+
+        val result = controller.press()
+        runCurrent()
+
+        assertTrue("hard denial with queue=-1 must fail, not queue", result.isFailure)
+        assertTrue(result.exceptionOrNull() is FloorDeniedException)
+        assertTrue("must be Denied, not Queued", controller.floorState.value is FloorState.Denied)
+        assertTrue(!controller.transmitting.value)
+        controller.release()
+    }
+
+    private class DenyFakeTransport(
+        private val channel: ChannelId,
+        private val own: DeviceId,
+        private val queuePosition: Int?,
+        private val reason: String,
+    ) : CommunicationTransport {
+        private val flow = MutableSharedFlow<WsEvent>(replay = 8, extraBufferCapacity = 32)
+        override val events: SharedFlow<WsEvent> = flow.asSharedFlow()
+        override val state: StateFlow<TransportState> = MutableStateFlow(TransportState.CONNECTED)
+
+        override suspend fun connect(): Result<Unit> = Result.success(Unit)
+        override suspend fun disconnect() = Unit
+
+        override suspend fun send(command: WsCommand): Result<Unit> {
+            if (command is WsCommand.FloorRequest) {
+                flow.emit(WsEvent.FloorDenied(channel, reason, null, queuePosition))
+            }
+            return Result.success(Unit)
+        }
+
+        override suspend fun sendMedia(packet: MediaPacket) = Unit
+        override suspend fun sendKeyEnvelope(envelope: KeyEnvelope): Result<Unit> = Result.success(Unit)
+        override suspend fun setActiveChannel(channelId: ChannelId?) = Unit
+    }
+
     private class QueueFakeTransport(
         private val channel: ChannelId,
         private val own: DeviceId,

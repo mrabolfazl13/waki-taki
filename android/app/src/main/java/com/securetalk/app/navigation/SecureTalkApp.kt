@@ -212,7 +212,14 @@ fun SecureTalkApp(
         // ---- channels (3) -------------------------------------------------------------------
         composable(Routes.CREATE_CHANNEL) {
             CreateChannelScreen(
-                onCreated = { id -> navController.navigate(Routes.CHANNEL_INVITE.replace("{channelId}", id)) },
+                onCreated = { id, name ->
+                    // Straight into the conversation: the goal is talking, not
+                    // staring at an invite screen. QR stays one menu tap away.
+                    navController.navigate("channel/$id?name=" + android.net.Uri.encode(name)) {
+                        popUpTo(Routes.HOME)
+                    }
+                },
+                onBack = { navController.popBackStack() },
             )
         }
         composable(
@@ -221,14 +228,20 @@ fun SecureTalkApp(
         ) { entry ->
             JoinChannelScreen(
                 prefillCode = entry.arguments?.getString("code") ?: "",
-                onJoined = { id -> navController.navigate(Routes.HOME) },
+                onJoined = { id, name ->
+                    navController.navigate("channel/$id?name=" + android.net.Uri.encode(name)) {
+                        popUpTo(Routes.HOME)
+                    }
+                },
+                onBack = { navController.popBackStack() },
             )
         }
         composable(Routes.CHANNEL_INVITE) { entry ->
             val channelId = entry.arguments?.getString("channelId") ?: ""
             ChannelInviteScreen(
                 channelId = channelId,
-                onDone = { navController.navigate(Routes.HOME) },
+                onDone = { navController.popBackStack() },
+                onBack = { navController.popBackStack() },
             )
         }
 
@@ -274,6 +287,7 @@ fun SecureTalkApp(
                 onInvite = { id ->
                     navController.navigate(Routes.CHANNEL_INVITE.replace("{channelId}", id))
                 },
+                onBack = { navController.popBackStack() },
             )
         }
 
@@ -331,13 +345,17 @@ fun SecureTalkApp(
         composable(Routes.SECURITY) {
             SecurityOverviewScreen(
                 onVerifyKeys = { navController.navigate("security/verify?fp=") },
+                onBack = { navController.popBackStack() },
             )
         }
         composable(
             Routes.KEY_VERIFY,
             arguments = listOf(navArgument("fp") { defaultValue = "" }),
         ) { entry ->
-            KeyVerificationScreen(remoteFingerprint = entry.arguments?.getString("fp") ?: "")
+            KeyVerificationScreen(
+                remoteFingerprint = entry.arguments?.getString("fp") ?: "",
+                onBack = { navController.popBackStack() },
+            )
         }
 
         // ---- settings (2) -----------------------------------------------------------------------------
@@ -347,14 +365,16 @@ fun SecureTalkApp(
                 onGoDevices = { navController.navigate(Routes.DEVICES) },
                 onGoDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                 onGoSecurity = { navController.navigate(Routes.SECURITY) },
+                onBack = { navController.popBackStack() },
+                onStopPttService = { PttSessionService.stop(context) },
             )
         }
         composable(Routes.AUDIO_SETTINGS) {
-            AudioSettingsScreen()
+            AudioSettingsScreen(onBack = { navController.popBackStack() })
         }
 
         // ---- devices (1) + diagnostics (1) ---------------------------------------------------------------
-        composable(Routes.DEVICES) { DevicesScreen() }
-        composable(Routes.DIAGNOSTICS) { DiagnosticsScreen() }
+        composable(Routes.DEVICES) { DevicesScreen(onBack = { navController.popBackStack() }) }
+        composable(Routes.DIAGNOSTICS) { DiagnosticsScreen(onBack = { navController.popBackStack() }) }
     }
 }

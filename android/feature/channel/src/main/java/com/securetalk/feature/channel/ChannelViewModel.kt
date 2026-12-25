@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.securetalk.core.common.diag.DiagLog
 import com.securetalk.core.common.domain.AudioEngine
 import com.securetalk.core.common.domain.ChannelManager
+import com.securetalk.core.common.domain.CommunicationTransport
 import com.securetalk.core.common.domain.ConnectionMonitor
 import com.securetalk.core.common.domain.FloorDeniedException
 import com.securetalk.core.common.domain.FloorTimeoutException
@@ -13,6 +14,7 @@ import com.securetalk.core.common.domain.ParticipantPresence
 import com.securetalk.core.common.domain.PushToTalkController
 import com.securetalk.core.common.model.AudioRoute
 import com.securetalk.core.common.model.ChannelId
+import com.securetalk.core.design.floorReasonFa
 import com.securetalk.core.network.localhost.LocalHostServer
 import com.securetalk.core.common.model.ChannelInfo
 import com.securetalk.core.common.model.ConnectionState
@@ -40,6 +42,8 @@ class ChannelViewModel @Inject constructor(
     private val audioEngine: AudioEngine,
     private val groupKeyManager: GroupKeyManager,
     private val localHostServer: LocalHostServer,
+    private val transport: CommunicationTransport,
+    private val appScope: kotlinx.coroutines.CoroutineScope,
 ) : ViewModel() {
 
     val floorState: StateFlow<FloorState> = ptt.floorState
@@ -100,6 +104,7 @@ class ChannelViewModel @Inject constructor(
         _activeChannelId.value = id
         ptt.setActiveChannel(id)
         viewModelScope.launch {
+            transport.setActiveChannel(id)
             presence.setActiveChannel(id)
             channelManager.members(id)
         }
@@ -156,7 +161,7 @@ class ChannelViewModel @Inject constructor(
             ptt.press().onFailure { error ->
                 DiagLog.e("UI", "PTT press FAILED", error)
                 _lastError.value = when (error) {
-                    is FloorDeniedException -> "کف صحبت رد شد: ${error.reason}"
+                    is FloorDeniedException -> floorReasonFa(error.reason)
                     is FloorTimeoutException -> "پاسخی از سرور نیامد؛ دوباره تلاش کنید."
                     else -> when {
                         error.message?.contains("Transport", ignoreCase = true) == true ->
@@ -183,10 +188,11 @@ class ChannelViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        // release audio + floor when the screen VM dies (no leaks)
-        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
-            ptt.release()
-            audioEngine.stopPlayback()
+        // Release audio + floor on the shared application scope (not a bare
+        // orphan scope, and viewModelScope is already cancelled here).
+        appScope.launch {
+            runCatching { ptt.release() }
+            runCatching { audioEngine.stopPlayback() }
         }
         super.onCleared()
     }

@@ -166,7 +166,10 @@ class DefaultPushToTalkController(
             }
             is WsEvent.FloorDenied -> {
                 DiagLog.i(TAG, "press: floor.denied reason=${outcome.reason} queue=${outcome.queuePosition}")
-                if (outcome.queuePosition != null) {
+                // Only a real queue position (> 0) means queued. Older local hosts
+                // sent -1 for hard denials; treating non-null -1 as "Queued" locked
+                // the PTT button for 30 s on revoked / not_approved members.
+                if (outcome.queuePosition != null && outcome.queuePosition > 0) {
                     // Queued is a normal PTT state ("someone else is talking, you are
                     // next"), not an error. Keep FloorState.Queued, return success so
                     // the UI does not paint a red error, and start transmitting as

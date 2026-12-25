@@ -29,6 +29,11 @@ class LocalFloorController(private val clock: () -> Long = System::currentTimeMi
     private val floors = HashMap<String, ChannelFloor>()
 
     @Synchronized
+    fun reset() {
+        floors.clear()
+    }
+
+    @Synchronized
     fun request(channelId: String, deviceId: String): RequestResult {
         val floor = floors.getOrPut(channelId) { ChannelFloor() }
         val now = clock()

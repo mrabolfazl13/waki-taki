@@ -228,6 +228,17 @@ class Hub:
         await self.redis.publish(f"media:{channel_id}", wire)
 
     async def _record_security(self, channel_id: str, user_id: str, type: str) -> None:
+        # Anti-flooding throttle: an attacker replaying the same frame (or sending
+        # wrong-epoch frames) can trigger thousands of media packets per second.
+        # Persist at most one SecurityEvent per (type, user_id) per 10 seconds;
+        # every offending frame still gets its immediate `error` reply above.
+        try:
+            fresh = await self.redis.set(f"ratelimit:seclog:{type}:{user_id}", "1", nx=True, ex=10)
+            if not fresh:
+                return
+        except Exception:
+            # Redis hiccup must never disable security auditing altogether.
+            pass
         try:
             async with self.session_factory() as session:
                 from ..models import SecurityEvent

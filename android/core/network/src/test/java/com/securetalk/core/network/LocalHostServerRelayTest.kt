@@ -228,6 +228,85 @@ class LocalHostServerRelayTest {
         assertTrue("second client must also receive its own joined event", second.isOpen())
     }
 
+    @Test
+    fun `replacement socket keeps new session membership and bundles`() {
+        val first = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
+        first.send(
+            """{"type":"keys.bundle.publish","data":{"bundle":{"marker":"alive"}}}""",
+        )
+        // Let the host process the publish before opening the replacement socket.
+        val requester = connect(GUEST_B)
+        requester.send(WsProtocol.encode(WsCommand.BundleRequest("pre-req", DeviceId(GUEST_A))))
+        assertNotNull(
+            "precondition: bundle was stored before replacement",
+            requester.awaitText(4_000) { it.contains("\"pre-req\"") && it.contains("\"found\":true") },
+        )
+
+        val second = connect(GUEST_A)
+        // Wait for the host to close the superseded first socket and run its finally.
+        Thread.sleep(600)
+        assertTrue("new socket must remain connected after old socket closes", second.isOpen())
+
+        // Old socket's `finally` must NOT have removed deviceBundles for GUEST_A.
+        requester.send(WsProtocol.encode(WsCommand.BundleRequest("post-req", DeviceId(GUEST_A))))
+        assertNotNull(
+            "old socket's finally wiped the replacement session's bundle",
+            requester.awaitText(4_000) { it.contains("\"post-req\"") && it.contains("\"found\":true") },
+        )
+
+        // A2 must still be authorized on the channel (deviceChannels NOT wiped by
+        // the old socket's finally block), so floor requests work immediately.
+        second.send(WsProtocol.encode(WsCommand.FloorRequest(ChannelId(CHANNEL))))
+        val floorReply = second.awaitText(4_000) {
+            it.contains("\"floor.granted\"") || it.contains("\"floor.denied\"")
+        }
+        assertNotNull("replacement socket got no floor answer", floorReply)
+        assertTrue("replacement socket lost channel membership: $floorReply", floorReply!!.contains("\"floor.granted\""))
+    }
+
+    @Test
+    fun `unapproved floor denial sends null queue position not minus one`() {
+        // Connect WITHOUT joining: floor.request must be denied `not_approved`
+        // with queue_position=null (never -1, which queued clients for 30 s).
+        val outsider = connect(GUEST_C)
+        outsider.send(WsProtocol.encode(WsCommand.FloorRequest(ChannelId(CHANNEL))))
+        val deniedText = outsider.awaitText(4_000) { it.contains("\"floor.denied\"") }
+        assertNotNull("expected floor.denied", deniedText)
+        val event = WsProtocol.decode(deniedText!!)
+        assertTrue("decoded to $event instead of FloorDenied", event is WsEvent.FloorDenied)
+        event as WsEvent.FloorDenied
+        assertEquals("not_approved", event.reason)
+        assertEquals(null, event.queuePosition)
+    }
+
+    @Test
+    fun `burst join requests obey rate limit and stay consistent`() {
+        val joiner = connect(GUEST_B)
+        // Two `join` frames with request_ids from the SAME socket within 2 s:
+        // only the first becomes a pending request (per-socket rate limit).
+        fun joinFrame(reqId: String) = buildString {
+            append("{\"type\":\"join\",\"data\":{\"channel_id\":\"$CHANNEL\"")
+            append(",\"display_name\":\"مهمان تست\"")
+            append(",\"request_id\":\"$reqId\"}}")
+        }
+        joiner.send(joinFrame("req-a"))
+        joiner.send(joinFrame("req-b"))
+        val deadline = System.currentTimeMillis() + 3_000
+        while (System.currentTimeMillis() < deadline && server.pendingJoins.value.isEmpty()) {
+            Thread.sleep(30)
+        }
+        Thread.sleep(200)
+        val list = server.pendingJoins.value
+        assertEquals("same-socket join spam must be rate limited to 1", 1, list.size)
+        assertEquals("req-a", list.first().requestId)
+
+        // Approving then immediately approving again must fail cleanly, not
+        // double-add or crash (atomic update removal).
+        assertTrue(server.approve(list.first().requestId).isSuccess)
+        assertTrue(server.approve(list.first().requestId).isFailure)
+        assertEquals(0, server.pendingJoins.value.size)
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }

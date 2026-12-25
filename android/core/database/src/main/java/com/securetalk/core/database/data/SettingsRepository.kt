@@ -42,7 +42,9 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setDisplayName(name: String) = context.settingsDataStore.edit { it[KEY_DISPLAY_NAME] = name }
-    suspend fun setApiBaseUrl(url: String) = context.settingsDataStore.edit { it[KEY_API_BASE_URL] = url }
+    suspend fun setApiBaseUrl(url: String) = context.settingsDataStore.edit {
+        it[KEY_API_BASE_URL] = normalizeServerUrl(url)
+    }
     suspend fun setDefaultSpeaker(value: Boolean) = context.settingsDataStore.edit { it[KEY_DEFAULT_SPEAKER] = value }
     suspend fun setDiagnosticsEnabled(value: Boolean) = context.settingsDataStore.edit { it[KEY_DIAGNOSTICS] = value }
     suspend fun setOnboarded(value: Boolean) = context.settingsDataStore.edit { it[KEY_ONBOARDED] = value }
@@ -55,8 +57,23 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun clear() = context.settingsDataStore.edit { it.clear() }
 
-    private companion object {
-        val KEY_DISPLAY_NAME = stringPreferencesKey("display_name")
+    companion object {
+        /**
+         * Normalizes user-entered server URLs to a clean http(s) origin:
+         * trims whitespace, adds https:// when missing, strips /api/v1 and trailing '/' .
+         */
+        fun normalizeServerUrl(raw: String): String {
+            var s = raw.trim().trimEnd('/')
+            if (s.isEmpty()) return Settings.DEFAULT_API_BASE_URL.trimEnd('/')
+            if (!s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) {
+                s = "https://$s"
+            }
+            val apiIdx = s.lowercase().indexOf("/api/v1")
+            if (apiIdx > 0) s = s.substring(0, apiIdx)
+            return s.trimEnd('/')
+        }
+
+        private val KEY_DISPLAY_NAME = stringPreferencesKey("display_name")
         val KEY_API_BASE_URL = stringPreferencesKey("api_base_url")
         val KEY_DEFAULT_SPEAKER = booleanPreferencesKey("default_speaker")
         val KEY_DIAGNOSTICS = booleanPreferencesKey("diagnostics_enabled")
