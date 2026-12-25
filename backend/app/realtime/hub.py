@@ -191,13 +191,17 @@ class Hub:
             if not enabled:
                 await floor.clear_channel(self.redis, channel_id)
                 await self._broadcast_floor_state(channel_id)
-        if event.get("event") == "epoch_rotated":
-            # Keep the per-connection epoch cache in lockstep with the rotation
+        if event.get("epoch") is not None:
+            # Keep the per-connection epoch cache in lockstep with every event
+            # that advances the epoch (epoch_rotated, member_removed, member_left)
             # so the very next media frame is checked against the new epoch.
-            new_epoch = event.get("epoch")
+            try:
+                new_epoch = int(event["epoch"])
+            except (TypeError, ValueError):
+                new_epoch = None
             if new_epoch is not None:
                 for conn in list(self.channel_conns.get(channel_id, ())):
-                    conn.epoch = int(new_epoch)
+                    conn.epoch = new_epoch
         for conn in list(self.channel_conns.get(channel_id, ())):
             if revoked_device and conn.device_id == revoked_device:
                 await safe_send(conn.ws, {"type": "error", "data": {"code": "device_revoked"}})
@@ -207,6 +211,31 @@ class Hub:
                     pass
                 continue
             await safe_send(conn.ws, {"type": "channel.event", "data": event})
+
+        # Membership removal / voluntary leave: the affected user's sockets must
+        # stop receiving media and must no longer hold the floor. Relying only on
+        # the REST membership table left live sockets in channel_conns forever.
+        if event.get("event") in ("member_removed", "member_left"):
+            removed_user = event.get("user_id")
+            if removed_user:
+                for conn in list(self.channel_conns.get(channel_id, ())):
+                    if conn.user_id != removed_user:
+                        continue
+                    if conn.device_id:
+                        nxt = await floor.release_floor(self.redis, channel_id, conn.device_id)
+                        if nxt:
+                            await self._notify_grant(channel_id, nxt)
+                        else:
+                            await self._broadcast_floor_state(channel_id)
+                    self.channel_conns.get(channel_id, set()).discard(conn)
+                    conn.channel_id = None
+                    conn.epoch = None
+                    conn.enabled = False
+                    if conn.device_id:
+                        try:
+                            await self.redis.srem(f"presence:{channel_id}", conn.device_id)
+                        except Exception:
+                            pass
 
     async def _on_remote_media(self, channel_id: str, payload) -> None:
         # payload: base64(instance_id + b"\x00" + frame) — text-safe on the wire.
@@ -464,6 +493,8 @@ class Hub:
             await self._floor_request(conn, channel_id, data, override=True)
         elif mtype == "floor.release":
             await self._floor_release(conn, channel_id)
+        elif mtype == "leave":
+            await self._handle_leave(conn, channel_id)
         else:
             await safe_send(conn.ws, {"type": "error", "data": {"code": "unknown_type", "type": mtype}})
 
@@ -589,6 +620,24 @@ class Hub:
                     "queue_position": result.queue_position,
                 }},
             )
+
+    async def _handle_leave(self, conn: Conn, channel_id: str) -> None:
+        """Explicit WS `leave`: free the floor and detach this socket at once."""
+        if conn.channel_id != channel_id:
+            await safe_send(conn.ws, {"type": "error", "data": {"code": "not_joined"}})
+            return
+        if conn.device_id:
+            await self._floor_release(conn, channel_id)
+        self.channel_conns.get(channel_id, set()).discard(conn)
+        conn.channel_id = None
+        conn.epoch = None
+        conn.enabled = False
+        if conn.device_id:
+            try:
+                await self.redis.srem(f"presence:{channel_id}", conn.device_id)
+            except Exception:
+                pass
+        await self._broadcast_floor_state(channel_id)
 
     async def _floor_release(self, conn: Conn, channel_id: str) -> None:
         device_id = conn.device_id

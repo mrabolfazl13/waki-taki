@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.nio.ByteBuffer
+import java.util.Arrays
 import java.util.concurrent.ConcurrentHashMap
 
 /** Transport for sender-key envelopes: REST (`keys/distribute`) online, WS relay on local host. */
@@ -38,15 +39,22 @@ data class SenderKeyEntry(
 )
 
 /**
- * Signal Sender-Key group media scheme (ARCHITECTURE §3.3):
+ * Signal Sender-Key group media scheme (ARCHITECTURE 3.3), hardened:
  *
  *  - Each sender holds a 32-byte sender-key seed per (channel, epoch).
  *  - AES-256 key + 4-byte salt derived via HKDF-SHA256 from the seed.
  *  - Nonce = 12B big-endian sequence counter XOR 4B salt (never reused per key).
- *  - AAD = epoch || sender_device_id(16) || sequence — identical to the wire header.
- *  - Seeds are distributed pairwise-encrypted via [SecureSessionManager].
- *  - Membership change -> rotateEpoch -> new seed, receivers reject stale epochs
- *    and revoked senders; sliding replay window of 128 sequences per sender.
+ *  - AAD binds the channel, epoch, sender_device_id and sequence, so ciphertext
+ *    cannot be replayed into another channel even if a seed were ever shared.
+ *  - Every plaintext frame is wrapped in a padded container (`STV2` magic +
+ *    length + payload + random padding to a fixed 512-byte block). Speech,
+ *    compact VAD silence markers and any other frame type produce identical
+ *    ciphertext lengths, so a relay/observer cannot tell when somebody talks.
+ *  - Seeds are distributed pairwise-encrypted via [SecureSessionManager], which
+ *    verifies the peer's prekey signature and pins the peer identity key.
+ *  - Membership change -> epoch sync/rotation -> fresh seed; receivers reject
+ *    stale epochs and revoked senders; sliding replay window of 128 sequences.
+ *  - Old seeds are zeroed when replaced/rotated and never written to disk.
  */
 class SenderKeyManager(
     private val engine: CryptoEngine,
@@ -68,8 +76,12 @@ class SenderKeyManager(
 
     override suspend fun ensureSenderKey(channelId: ChannelId, members: List<DeviceId>): Result<Unit> = mutex.withLock {
         try {
-            val epoch = localEpoch.getOrPut(channelId.value) { 0L }
-            if (!ownKeys.containsKey(channelId.value)) {
+            val epoch = localEpoch.getOrPut(channelId.value) { DEFAULT_EPOCH }
+            val existing = ownKeys[channelId.value]
+            if (existing == null || existing.first != epoch) {
+                // Never reuse a seed across epochs: a fresh random seed gives a
+                // fresh AES key + salt, so nonces can never repeat across rotation.
+                existing?.let { wipeKey(it.second) }
                 ownKeys[channelId.value] = epoch to engine.randomBytes(32)
             }
             distributeToMembers(channelId, epoch)
@@ -81,13 +93,37 @@ class SenderKeyManager(
 
     override suspend fun rotateEpoch(channelId: ChannelId): Result<Long> = mutex.withLock {
         try {
-            val newEpoch = (localEpoch[channelId.value] ?: 0L) + 1
-            localEpoch[channelId.value] = newEpoch
-            // Fresh seed for the new epoch — new salt means nonces can never repeat.
+            val newEpoch = (localEpoch[channelId.value] ?: DEFAULT_EPOCH) + 1
+            advanceEpochLocked(channelId, newEpoch)
             ownKeys[channelId.value] = newEpoch to engine.randomBytes(32)
-            peerKeys[channelId.value]?.clear()
             distributeToMembers(channelId, newEpoch)
             Result.success(newEpoch)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun syncEpoch(channelId: ChannelId, epoch: Long): Result<Unit> = mutex.withLock {
+        try {
+            if (epoch <= 0L) return Result.success(Unit)
+            val current = localEpoch.getOrPut(channelId.value) { DEFAULT_EPOCH }
+            when {
+                epoch > current -> {
+                    advanceEpochLocked(channelId, epoch)
+                    DiagLog.i(TAG, "epoch advanced channel=${channelId.value} $current -> $epoch (keys wiped)")
+                }
+                epoch == current -> {
+                    // Drop a stale own key generated for an earlier epoch.
+                    ownKeys[channelId.value]?.let { own ->
+                        if (own.first != epoch) {
+                            wipeKey(own.second)
+                            ownKeys.remove(channelId.value)
+                        }
+                    }
+                }
+                // A lower epoch is ignored: epochs only ever move forward.
+            }
+            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -99,7 +135,7 @@ class SenderKeyManager(
         val members = memberDirectory.memberDevices(channelId).filterNot { it == me }
         DiagLog.i(TAG, "distribute: channel=${channelId.value} epoch=$epoch members=${members.map { shortId(it) }}")
         if (members.isEmpty()) {
-            DiagLog.w(TAG, "distribute: NO target members known — nobody will receive our sender key")
+            DiagLog.w(TAG, "distribute: NO target members known - nobody will receive our sender key")
         }
         val envelopes = members.mapNotNull { peer ->
             val session = sessionManager.ensureSession(peer, null).getOrNull()
@@ -133,9 +169,12 @@ class SenderKeyManager(
             val (key, salt) = derivedFor(seed)
             val me = identityManager.ensureIdentity().identity.deviceId
             val senderBytes = MediaPacketCodec.deviceIdToBytes(me)
-            val aad = NonceDeriver.mediaAad(epoch.toInt(), senderBytes, seq)
+            val aad = mediaAadV2(channelId, epoch, me, seq)
             val nonce = NonceDeriver.derive(seq, salt)
-            val ciphertext = engine.aesGcmEncrypt(key, nonce, plaintextFrame, aad)
+            // Fixed-block padding hides speech activity and frame type (VAD
+            // silence markers are 4 bytes, speech is 484 bytes on the wire).
+            val padded = sealPlaintextFrame(plaintextFrame)
+            val ciphertext = engine.aesGcmEncrypt(key, nonce, padded, aad)
             // Counted unconditionally: rate-limited log lines cannot tell whether
             // the sender really produced 50 packets/s or the sampler hid them.
             if (DiagLog.tick(TP_TX).let { it.total <= 3 || DiagLog.tickSampled(TP_TX, 5_000) }) {
@@ -180,12 +219,9 @@ class SenderKeyManager(
             val window = replayWindows.getOrPut(replayKey(channelId.value, packet.sender.value, packet.epoch.toLong())) {
                 ReplayWindow(REPLAY_WINDOW)
             }
-            // Check the window WITHOUT consuming the sequence first. The old code
-            // called accept() before AEAD verification, so a single corrupted or
-            // forged packet with a high sequence advanced `highest` and caused
-            // every subsequent legitimate frame to be rejected as "too old" —
-            // permanent silence after one bad packet. Only mark a sequence seen
-            // once its AEAD tag has been verified.
+            // Check the window WITHOUT consuming the sequence first. Only mark a
+            // sequence seen once its AEAD tag has been verified, so a forged packet
+            // with a high sequence can never silence the real stream.
             synchronized(window) {
                 if (!window.wouldAccept(packet.sequence)) {
                     if (DiagLog.shouldLog("dec_replay_${channelId.value}", first = 3, every = 100)) {
@@ -195,9 +231,22 @@ class SenderKeyManager(
                 }
                 val (key, salt) = derivedFor(senderKey.seed)
                 val senderBytes = MediaPacketCodec.deviceIdToBytes(packet.sender)
-                val aad = NonceDeriver.mediaAad(packet.epoch, senderBytes, packet.sequence)
                 val nonce = NonceDeriver.derive(packet.sequence, salt)
-                val plaintext = engine.aesGcmDecrypt(key, nonce, packet.payload, aad)
+                val aadV2 = mediaAadV2(channelId, packet.epoch.toLong(), packet.sender, packet.sequence)
+                val v2Plain = try {
+                    engine.aesGcmDecrypt(key, nonce, packet.payload, aadV2)
+                } catch (_: Exception) {
+                    null
+                }
+                val plaintext = if (v2Plain != null) {
+                    openPlaintextFrame(v2Plain)
+                        ?: return Result.failure(IllegalStateException("Malformed padded media frame"))
+                } else {
+                    // Backward compatibility with senders from before the padded
+                    // container existed. Tampering still fails AEAD verification.
+                    val legacyAad = NonceDeriver.mediaAad(packet.epoch, senderBytes, packet.sequence)
+                    engine.aesGcmDecrypt(key, nonce, packet.payload, legacyAad)
+                }
                 window.accept(packet.sequence)
                 Result.success(plaintext)
             }
@@ -228,20 +277,55 @@ class SenderKeyManager(
         try {
             val me = identityManager.ensureIdentity().identity.deviceId
             if (envelope.recipientDeviceId != me) return Result.success(Unit) // not for us; ignore
-            // NOTE: no ensureSession() here. The first envelope from a peer carries
-            // the X3DH header; decryptFromPeer builds the responder session from it.
-            // Requiring ensureSession() to have succeeded beforehand made the very
-            // first sender-key envelope undecryptable ("no prekey bundle" offline).
+            // No ensureSession() here: the first envelope from a peer carries the
+            // X3DH header; decryptFromPeer builds the responder session from it.
             val aad = aadForEnvelope(envelope.channelId, envelope.epoch)
             val plaintext = sessionManager.decryptFromPeer(envelope.senderDeviceId, envelope.ciphertext, aad)
                 .getOrThrow()
-            val (channel, epoch, sender, seed) = parseSenderKeyPayload(plaintext)
-            peerKeys.getOrPut(channel.value) { ConcurrentHashMap() }[sender.value] =
-                SenderKeyEntry(channel, epoch, sender, seed)
-            localEpoch.putIfAbsent(channel.value, epoch)
+            val payload = parseSenderKeyPayload(plaintext)
+            // The pairwise session authenticates envelope.senderDeviceId; the
+            // payload must agree with it, or a member could inject a key claiming
+            // to belong to another device.
+            if (payload.channel != envelope.channelId) {
+                throw SecurityException("Sender-key envelope channel mismatch")
+            }
+            if (payload.sender != envelope.senderDeviceId) {
+                throw SecurityException("Sender-key envelope sender mismatch")
+            }
+            if (payload.epoch != envelope.epoch) {
+                throw SecurityException("Sender-key envelope epoch mismatch")
+            }
+            if (payload.sender == me) return Result.success(Unit)
+            if (revokedSenders.contains(revocationKey(payload.channel.value, payload.sender.value))) {
+                throw SecurityException("Sender-key envelope from revoked sender ${shortId(payload.sender)}")
+            }
+            val knownEpoch = localEpoch.getOrPut(payload.channel.value) { DEFAULT_EPOCH }
+            // Never accept a key downgrade: a captured old envelope must not be
+            // able to replace the current epoch's seed.
+            if (payload.epoch < knownEpoch) {
+                throw SecurityException("Stale sender-key epoch ${payload.epoch} (current $knownEpoch)")
+            }
+            if (payload.epoch > knownEpoch) {
+                advanceEpochLocked(payload.channel, payload.epoch)
+            }
+            val peers = peerKeys.getOrPut(payload.channel.value) { ConcurrentHashMap() }
+            val previous = peers[payload.sender.value]
+            if (previous != null && previous.epoch > payload.epoch) {
+                throw SecurityException("Sender-key epoch regression")
+            }
+            if (previous != null) {
+                // Same-epoch rekey (e.g. sender restarted and regenerated its key)
+                // or an epoch advance: wipe the old seed before replacing it and
+                // reset that sender's replay window for the new seed.
+                wipeKey(previous.seed)
+                replayWindows.remove(replayKey(payload.channel.value, payload.sender.value, previous.epoch))
+            }
+            replayWindows.remove(replayKey(payload.channel.value, payload.sender.value, payload.epoch))
+            peers[payload.sender.value] = SenderKeyEntry(payload.channel, payload.epoch, payload.sender, payload.seed)
+            localEpoch[payload.channel.value] = maxOf(localEpoch[payload.channel.value] ?: DEFAULT_EPOCH, payload.epoch)
             DiagLog.i(
                 TAG,
-                "envelope accepted: channel=${channel.value} epoch=$epoch from=${shortId(sender)} (ct=${envelope.ciphertext.size})",
+                "envelope accepted: channel=${payload.channel.value} epoch=${payload.epoch} from=${shortId(payload.sender)} (ct=${envelope.ciphertext.size})",
             )
             Result.success(Unit)
         } catch (e: Exception) {
@@ -256,9 +340,67 @@ class SenderKeyManager(
 
     fun revokeSender(channelId: ChannelId, sender: DeviceId) {
         revokedSenders.add(revocationKey(channelId.value, sender.value))
+        peerKeys[channelId.value]?.remove(sender.value)?.let { wipeKey(it.seed) }
+        replayWindows.keys.removeIf { it.startsWith("${channelId.value}|${sender.value}|") }
     }
 
-    fun currentEpoch(channelId: ChannelId): Long = localEpoch[channelId.value] ?: 0L
+    fun currentEpoch(channelId: ChannelId): Long = localEpoch[channelId.value] ?: DEFAULT_EPOCH
+
+    // ---- epoch / key lifecycle ----------------------------------------------------------
+
+    /**
+     * Advances to [newEpoch], wiping every older seed. Called while holding [mutex].
+     * Sequence counters are intentionally NOT reset: with a fresh random seed they
+     * cannot repeat nonces, and keeping them monotonic is harmless extra safety.
+     */
+    private fun advanceEpochLocked(channelId: ChannelId, newEpoch: Long) {
+        val key = channelId.value
+        val current = localEpoch[key] ?: DEFAULT_EPOCH
+        if (newEpoch <= current) return
+        localEpoch[key] = newEpoch
+        ownKeys.remove(key)?.let { wipeKey(it.second) }
+        peerKeys.remove(key)?.let { peers -> peers.values.forEach { wipeKey(it.seed) } }
+        replayWindows.keys.removeIf { it.startsWith("$key|") }
+    }
+
+    private fun wipeKey(seed: ByteArray) {
+        synchronized(derivedCache) { derivedCache.remove(seed) }
+        Arrays.fill(seed, 0)
+    }
+
+    // ---- padded media container ---------------------------------------------------------
+
+    private fun sealPlaintextFrame(payload: ByteArray): ByteArray {
+        require(payload.size <= MAX_MEDIA_PAYLOAD) { "Media frame too large: ${payload.size}" }
+        val needed = MEDIA_PREFIX_BYTES + payload.size
+        val blocks = maxOf(1, (needed + MEDIA_PAD_BLOCK - 1) / MEDIA_PAD_BLOCK)
+        val out = ByteArray(blocks * MEDIA_PAD_BLOCK)
+        out[0] = MEDIA_MAGIC_0
+        out[1] = MEDIA_MAGIC_1
+        out[2] = MEDIA_MAGIC_2
+        out[3] = MEDIA_MAGIC_3
+        out[4] = (payload.size ushr 8).toByte()
+        out[5] = payload.size.toByte()
+        System.arraycopy(payload, 0, out, MEDIA_PREFIX_BYTES, payload.size)
+        val padLen = out.size - needed
+        if (padLen > 0) {
+            System.arraycopy(engine.randomBytes(padLen), 0, out, needed, padLen)
+        }
+        return out
+    }
+
+    private fun openPlaintextFrame(frame: ByteArray): ByteArray? {
+        if (frame.size < MEDIA_PREFIX_BYTES) return null
+        if (frame[0] != MEDIA_MAGIC_0 || frame[1] != MEDIA_MAGIC_1 ||
+            frame[2] != MEDIA_MAGIC_2 || frame[3] != MEDIA_MAGIC_3
+        ) return null
+        val len = ((frame[4].toInt() and 0xFF) shl 8) or (frame[5].toInt() and 0xFF)
+        if (MEDIA_PREFIX_BYTES + len > frame.size) return null
+        return frame.copyOfRange(MEDIA_PREFIX_BYTES, MEDIA_PREFIX_BYTES + len)
+    }
+
+    private fun mediaAadV2(channelId: ChannelId, epoch: Long, sender: DeviceId, seq: Long): ByteArray =
+        "securetalk-media-v2|${channelId.value}|$epoch|${sender.value}|$seq".toByteArray(Charsets.UTF_8)
 
     // ---- payload / derivation helpers -------------------------------------------------
 
@@ -273,10 +415,17 @@ class SenderKeyManager(
 
     private fun parseSenderKeyPayload(bytes: ByteArray): KeyPayload {
         val buf = ByteBuffer.wrap(bytes)
+        if (bytes.size < 4) throw IllegalArgumentException("Sender key payload too short")
         val chLen = buf.int
+        if (chLen < 0 || chLen > MAX_ID_BYTES || buf.remaining() < chLen + 8 + 4) {
+            throw IllegalArgumentException("Invalid sender-key channel length")
+        }
         val ch = ByteArray(chLen).also { buf.get(it) }
         val epoch = buf.long
         val sdLen = buf.int
+        if (sdLen < 0 || sdLen > MAX_ID_BYTES || buf.remaining() != sdLen + 32) {
+            throw IllegalArgumentException("Invalid sender-key sender length")
+        }
         val sd = ByteArray(sdLen).also { buf.get(it) }
         val seed = ByteArray(32).also { buf.get(it) }
         return KeyPayload(ChannelId(String(ch, Charsets.UTF_8)), epoch, DeviceId(String(sd, Charsets.UTF_8)), seed)
@@ -311,7 +460,7 @@ class SenderKeyManager(
      * Field logs showed every media packet carrying `seq=2` even after hundreds of
      * frames: the receiver's ReplayWindow then rejected everything after the first
      * two packets, so audio was inaudible even once the sender key arrived.
-     * `compute` makes the increment atomic and unambiguous (no null-merge quirks).
+     * `compute` makes the increment atomic and unambiguous.
      */
     private fun nextSequence(channelKey: String): Long =
         sendSequences.compute(channelKey) { _, previous -> (previous ?: 0L) + 1L } ?: 1L
@@ -327,6 +476,17 @@ class SenderKeyManager(
     private companion object {
         const val TAG = "Keys"
         const val REPLAY_WINDOW = 128
+        const val DEFAULT_EPOCH = 1L
+        const val MAX_ID_BYTES = 512
+        const val MAX_MEDIA_PAYLOAD = 16_000
+
+        // Padded plaintext container: "STV2" | len(2 BE) | payload | random padding
+        const val MEDIA_PREFIX_BYTES = 6
+        const val MEDIA_PAD_BLOCK = 512
+        val MEDIA_MAGIC_0 = 'S'.code.toByte()
+        val MEDIA_MAGIC_1 = 'T'.code.toByte()
+        val MEDIA_MAGIC_2 = 'V'.code.toByte()
+        val MEDIA_MAGIC_3 = '2'.code.toByte()
 
         /**
          * Keys of the counted throughput registers in [DiagLog]. Kept as constants so

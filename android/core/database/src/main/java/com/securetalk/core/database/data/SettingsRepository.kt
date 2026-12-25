@@ -82,6 +82,15 @@ class SettingsRepository(private val context: Context) {
             if (!s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) {
                 s = "https://$s"
             }
+            // Never send bearer tokens or metadata in cleartext to a public host:
+            // an explicit http:// is only tolerated for loopback/LAN development.
+            if (s.startsWith("http://", ignoreCase = true)) {
+                val host = s.substringAfter("://").substringBefore('/').substringBefore(':').lowercase()
+                val local = host == "localhost" || host == "127.0.0.1" || host == "::1" ||
+                    host.startsWith("10.") || host.startsWith("192.168.") ||
+                    Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(host)
+                if (!local) s = "https://" + s.substring("http://".length)
+            }
             val apiIdx = s.lowercase().indexOf("/api/v1")
             if (apiIdx > 0) s = s.substring(0, apiIdx)
             return s.trimEnd('/')

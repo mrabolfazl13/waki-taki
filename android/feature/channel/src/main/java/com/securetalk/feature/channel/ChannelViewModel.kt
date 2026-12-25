@@ -207,9 +207,16 @@ class ChannelViewModel @Inject constructor(
     fun rotateEpoch() {
         viewModelScope.launch {
             val id = _activeChannelId.value ?: return@launch
-            groupKeyManager.rotateEpoch(id)
-                .onSuccess { _lastError.value = null }
-                .onFailure { _lastError.value = "Epoch rotation failed: ${it.message}" }
+            // The server/host is authoritative for the epoch: rotate there first,
+            // then wipe old sender keys and adopt the returned epoch. Rotating only
+            // locally left the backend on the old epoch, which then rejected our
+            // media as epoch_mismatch (and never revoked the old key).
+            channelManager.rotateEpoch(id)
+                .onSuccess { newEpoch ->
+                    groupKeyManager.syncEpoch(id, newEpoch)
+                    _lastError.value = null
+                }
+                .onFailure { _lastError.value = "چرخش دورهٔ رمزنگاری ناموفق بود: ${it.message}" }
         }
     }
 

@@ -62,12 +62,15 @@ Both `OnlineTransport` and `LocalTransport` implement these; UI and audio layers
 
 ### 3.3 Group media encryption (audio)
 - **Signal Sender Key** model: each sender in a channel creates a Sender Key (32-byte seed) distributed pairwise encrypted (double-ratchet session) to every member; increments epoch on membership change.
-- Each RTP/Opus packet encrypted with **AES-256-GCM** (SRTP-like framing per RFC 3711 layering, custom SFrame-style header since we control both ends):
-  - AAD = `epoch || sender_device_id || sequence`
-  - Nonce = 12 bytes: 4 random per-sender salt (in sender key material) XOR big-endian sequence-derived counter — **never reused** for a key.
-  - Sequence numbers monotonically increasing; receivers keep a sliding replay window (e.g. 128).
-- Membership change → coordinator rotates sender keys → new epoch; receivers reject packets with stale epoch or revoked sender IDs.
-- Backend/relay/host only sees `epoch | sender_id | seq | ciphertext | tag`.
+- **v2 media container (`STV2`)** (0.5.0+): every plaintext frame is wrapped as `magic(4) | payload_len(2 BE) | payload | random padding` rounded to fixed 512-byte blocks before encryption. Speech (484 B), compact VAD silence (4 B) and every other frame type therefore produce identical ciphertext lengths — the relay/observer cannot infer who is speaking from packet size. Receivers still accept legacy unpadded frames from older senders (AEAD-verified).
+- Each media packet encrypted with **AES-256-GCM** (SRTP-like framing per RFC 3711 layering, custom SFrame-style header since we control both ends):
+  - AAD (v2) = `"securetalk-media-v2|" || channel_id || epoch || sender_device_id || sequence`; legacy AAD = `epoch || sender_device_id || sequence`. Binding the channel id prevents cross-channel ciphertext reuse.
+  - Nonce = 12 bytes: 4 random per-sender salt (in sender key material) XOR big-endian sequence-derived counter — **never reused** for a key. Old seeds are zeroed on rotation and never persisted.
+  - Sequence numbers monotonically increasing; receivers keep a sliding replay window (e.g. 128); a sequence is consumed only after AEAD verification.
+- **Epoch lifecycle:** the backend/host epoch is authoritative. Clients sync it from `joined` and from `channel.event` / `member_left` / `member_removed` / `epoch_rotated`; a stale epoch is never accepted. Any membership removal or voluntary leave rotates the epoch on the backend and on the local host, wipes old sender/peer keys, and the host/backend rejects media carrying the old epoch. `POST /channels/{id}/epoch/rotate` is the only client-triggered rotation and is owner/admin-gated.
+- **Pairwise key establishment trust:** prekey bundles are Ed25519-signed and the sender-key envelope payload must match the authenticated envelope sender sender/channel/epoch. The first verified identity key per peer device is pinned trust-on-first-use (persisted in the Keystore-sealed `SecretStore`); a later bundle or X3DH header carrying a different identity key fails closed, defeating a malicious relay/server or LAN MITM that swaps prekey bundles to read sender-key envelopes. Users can additionally compare fingerprints out of band on the security screen.
+- **Transport guard:** online REST/WS refuses cleartext `http://`/`ws://` to public hosts; only loopback/private LAN addresses may use `http://` for development, and `SettingsRepository` upgrades public `http://` URLs to `https://`.
+- Backend/relay/host only sees `epoch | sender_id | seq | ciphertext | tag` (fixed length with v2).
 
 ### 3.4 Non-negotiables
 - No custom crypto primitives; only well-reviewed constructions.

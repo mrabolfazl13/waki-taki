@@ -105,6 +105,37 @@ class LocalHostServerRelayTest {
     }
 
     @Test
+    fun `member leave bumps epoch and stale epoch media is never relayed`() {
+        val speaker = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
+        val listener = connect(GUEST_B).also { it.joinAndWait(CHANNEL) }
+        val leaver = connect(GUEST_C).also { it.joinAndWait(CHANNEL) }
+
+        speaker.send(WsProtocol.encode(WsCommand.FloorRequest(ChannelId(CHANNEL))))
+        assertNotNull("speaker never got the floor", speaker.awaitText(4_000) { it.contains("\"floor.granted\"") })
+
+        speaker.sendMedia(byteArrayOf(9, 9, 9), sequence = 1, epoch = 1)
+        assertNotNull("epoch-1 frame should relay", listener.awaitBinary(4_000))
+
+        leaver.send(WsProtocol.encode(WsCommand.Leave(ChannelId(CHANNEL))))
+        val epochText = listener.awaitText(4_000) { it.contains("\"epoch_rotated\"") }
+        assertNotNull("remaining members must be told the new epoch", epochText)
+        val epochEvent = WsProtocol.decode(epochText!!)
+        assertTrue("expected ChannelEvent, got $epochEvent", epochEvent is WsEvent.ChannelEvent)
+        epochEvent as WsEvent.ChannelEvent
+        assertEquals(2L, epochEvent.epoch)
+
+        // A captured/stale frame from the old epoch must not cross the host.
+        speaker.sendMedia(byteArrayOf(1, 1, 1), sequence = 2, epoch = 1)
+        assertEquals(null, listener.awaitBinary(600))
+
+        // The new epoch is relayed normally.
+        speaker.sendMedia(byteArrayOf(2, 2, 2), sequence = 3, epoch = 2)
+        val fresh = listener.awaitBinary(4_000)
+        assertNotNull("epoch-2 frame should relay", fresh)
+        assertEquals(2, MediaPacketCodec.decode(fresh!!).epoch)
+    }
+
+    @Test
     fun `media is relayed only from the floor holder`() {
         val speaker = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
         val listener = connect(GUEST_B).also { it.joinAndWait(CHANNEL) }
@@ -371,9 +402,9 @@ class LocalHostServerRelayTest {
 
         fun isOpen(): Boolean = socket.send("""{"type":"ping","data":{}}""")
 
-        fun sendMedia(payload: ByteArray, sequence: Long) {
+        fun sendMedia(payload: ByteArray, sequence: Long, epoch: Int = 1) {
             val packet = MediaPacket(
-                epoch = 1,
+                epoch = epoch,
                 sender = DeviceId(deviceId),
                 sequence = sequence,
                 payload = payload,

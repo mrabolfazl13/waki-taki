@@ -140,6 +140,14 @@ class LocalChannelManager(
     }
 
     /**
+     * Offline the host owns the epoch and rotates it on membership changes;
+     * clients follow through `joined` / `channel.event`, never by inventing an
+     * epoch locally. Manual rotation is only meaningful against the online backend.
+     */
+    override suspend fun rotateEpoch(id: ChannelId): Result<Long> =
+        Result.failure(IllegalStateException("offline_epoch_rotation_unsupported"))
+
+    /**
      * Phase-2 sender-key distribution target list.
      *
      * Offline there is no prekey directory, so pairwise session establishment for

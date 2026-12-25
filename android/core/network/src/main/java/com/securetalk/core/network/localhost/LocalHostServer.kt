@@ -107,6 +107,12 @@ class LocalHostServer(
     private val hostChannels = ConcurrentHashMap.newKeySet<String>()
     /** "channelId|deviceId" of members the host cut off; media/floor dropped. */
     private val revokedMembers = ConcurrentHashMap.newKeySet<String>()
+    /**
+     * Authoritative per-channel key epoch. Starts at 1 and is bumped whenever a
+     * member leaves or is removed, so departed members lose access to the
+     * sender key used by the remaining group (forward secrecy on LAN).
+     */
+    private val channelEpochs = ConcurrentHashMap<String, Long>()
     private var engine: ApplicationEngine? = null
     private val startedAt = AtomicLong(0)
 
@@ -191,6 +197,7 @@ class LocalHostServer(
         hostChannels.clear()
         deviceNames.clear()
         revokedMembers.clear()
+        channelEpochs.clear()
         floor.reset()
         _pendingJoins.value = emptyList()
         _running.value = false
@@ -541,8 +548,9 @@ class LocalHostServer(
             // Guests must not be left on a dead PTT screen when the host closes the
             // group: tell them explicitly so they return to the offline hub with a
             // clear Persian notice (T3-2).
+            val newEpoch = bumpEpoch(channelId)
             scope.launch {
-                broadcastToChannel(channelId, channelEventJson(channelId, "channel_closed", "میزبان گروه را بست"))
+                broadcastToChannel(channelId, channelEventJson(channelId, "channel_closed", "میزبان گروه را بست", epoch = newEpoch))
                 publishRoster(channelId)
             }
         } else {
@@ -564,8 +572,10 @@ class LocalHostServer(
             scope.launch { broadcastAll(floorEventJson(id, "idle", null)) }
         }
         val name = deviceNames[deviceId] ?: "عضو"
+        val newEpoch = bumpEpoch(channelId)
         scope.launch {
-            broadcastToChannel(channelId, channelEventJson(channelId, "member_left", name, deviceId))
+            broadcastToChannel(channelId, channelEventJson(channelId, "member_left", name, deviceId, epoch = newEpoch))
+            broadcastToChannel(channelId, epochRotatedEventJson(channelId, newEpoch))
             publishRoster(channelId)
         }
     }
@@ -636,6 +646,7 @@ class LocalHostServer(
             scope.launch { broadcastToChannel(id, floorEventJson(id, "idle", null)) }
         }
         deviceChannels[deviceId]?.remove(channelId)
+        val newEpoch = bumpEpoch(channelId)
         scope.launch {
             sendTo(
                 deviceId,
@@ -647,6 +658,9 @@ class LocalHostServer(
                     })
                 }.toString(),
             )
+            // Remaining members must rotate sender keys immediately: the cut-off
+            // device still knows the previous epoch's keys.
+            broadcastToChannel(channelId, epochRotatedEventJson(channelId, newEpoch))
         }
         publishRoster(channelId)
         return Result.success(Unit)
@@ -775,9 +789,20 @@ class LocalHostServer(
             }
             return
         }
-        val reachable = senderChannels.filterNot { isRevoked(it, senderId) }
+        val allowedChannels = senderChannels.filterNot { isRevoked(it, senderId) }
         // A revoked member's media never reaches the group.
-        if (reachable.isEmpty()) return
+        if (allowedChannels.isEmpty()) return
+        // Stale-epoch ciphertext is never relayed: after a member leaves/removed
+        // the host bumps the epoch, so the departed member's old key and any
+        // captured frames are useless.
+        val epoch = packet.epoch.toLong()
+        val reachable = allowedChannels.filter { epochFor(it) == epoch }
+        if (reachable.isEmpty()) {
+            if (DiagLog.shouldLog("host_bin_epoch", first = 3, every = 100)) {
+                DiagLog.w(TAG, "media DROPPED: epoch $epoch mismatch from ${senderId.take(8)} (current ${allowedChannels.map { epochFor(it) }})")
+            }
+            return
+        }
 
         // Floor authorization: the sender must hold the floor on at least one of the
         // channels it is sending on. The previous check asked whether the sender held
@@ -881,13 +906,18 @@ class LocalHostServer(
             })
         }.toString()
 
+    private fun epochFor(channelId: String): Long = channelEpochs.computeIfAbsent(channelId) { 1L }
+
+    private fun bumpEpoch(channelId: String): Long =
+        channelEpochs.compute(channelId) { _, previous -> (previous ?: 1L) + 1L }!!
+
     private fun joinedJson(channelId: String, deviceId: String) =
         buildJsonObject {
             put("type", "joined")
             put("data", buildJsonObject {
                 put("channel_id", channelId)
                 put("device_id", deviceId)
-                put("epoch", 1)
+                put("epoch", epochFor(channelId))
                 put("present", rosterArray(channelId))
             })
         }.toString()
@@ -922,7 +952,13 @@ class LocalHostServer(
         deviceId,
     )
 
-    private fun channelEventJson(channelId: String, event: String, detail: String, deviceId: String = "") =
+    private fun channelEventJson(
+        channelId: String,
+        event: String,
+        detail: String,
+        deviceId: String = "",
+        epoch: Long? = null,
+    ) =
         buildJsonObject {
             put("type", "channel.event")
             put("data", buildJsonObject {
@@ -930,8 +966,12 @@ class LocalHostServer(
                 put("event", event)
                 put("detail", detail)
                 if (deviceId.isNotBlank()) put("device_id", deviceId)
+                if (epoch != null) put("epoch", epoch)
             })
         }.toString()
+
+    private fun epochRotatedEventJson(channelId: String, epoch: Long) =
+        channelEventJson(channelId, "epoch_rotated", "", epoch = epoch)
 
     private suspend fun sendTo(deviceId: String, text: String) {
         sessions[deviceId]?.send(Frame.Text(text))

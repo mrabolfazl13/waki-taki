@@ -31,6 +31,7 @@ class SecureSessionManagerImpl(
     private val engine: CryptoEngine,
     private val identityManager: DeviceIdentityManager,
     private val bundleDirectory: PreKeyBundleDirectory,
+    private val pinStore: PeerPinStore = MemoryPeerPinStore(),
 ) : SecureSessionManager {
 
     data class SessionState(
@@ -62,6 +63,20 @@ class SecureSessionManagerImpl(
             return Result.failure(SecurityException("Invalid prekey signature for $peer"))
         }
 
+        // Trust-on-first-use identity pinning: a self-signed bundle proves only
+        // that the bundle is internally consistent. If a relay/server swaps the
+        // whole bundle for an attacker-generated one, the signature would still
+        // verify - only the pinned identity key reveals the substitution. Fail
+        // closed instead of letting a MITM read sender-key envelopes and audio.
+        val pinnedX = pinStore.x25519(peer.value)
+        val pinnedEd = pinStore.ed25519(peer.value)
+        if ((pinnedX != null && !pinnedX.contentEquals(bundle.identitySigningPub)) ||
+            (pinnedEd != null && !pinnedEd.contentEquals(verifyKey))
+        ) {
+            DiagLog.e(TAG, "ensureSession: IDENTITY KEY CHANGED for ${peer.value.take(8)} - refusing (possible MITM)")
+            return Result.failure(SecurityException("Identity key changed for $peer (possible MITM)"))
+        }
+
         val bundleData = identityManager.ensureIdentity()
         val (sk, envelope) = X3dhLite.initiate(
             engine,
@@ -73,6 +88,8 @@ class SecureSessionManagerImpl(
         ratchet.initializeSend(peer.value, sk)
         ratchet.initializeRecv(peer.value, sk) // same SK on both chains; counters separate directions
         sessions[peer.value] = SessionState(peer, ratchet, envelope.headerBytes)
+        if (pinnedX == null) pinStore.pinX25519(peer.value, bundle.identitySigningPub)
+        if (pinnedEd == null) pinStore.pinEd25519(peer.value, verifyKey)
         DiagLog.i(TAG, "ensureSession: initiated with ${peer.value.take(8)} (header=${envelope.headerBytes.size}B)")
         return Result.success(Unit)
     }
@@ -104,12 +121,14 @@ class SecureSessionManagerImpl(
         // sender-key envelope from every peer was dropped and media stayed
         // undecryptable. Build the responder session lazily from the header.
         var state = sessions[peer.value]
-        if (state == null && hasX3dhHeader(ciphertext)) {
+        val createdHere = state == null && hasX3dhHeader(ciphertext)
+        if (createdHere) {
             state = SessionState(peer, DoubleRatchetLite(engine)).also { sessions[peer.value] = it }
         }
         val session = state
             ?: return Result.failure(IllegalStateException("No session for $peer"))
         var offset = 0
+        var pinAfterSuccess: ByteArray? = null
         return try {
             if (ciphertext.size >= 1 + 32 + 32 + 8 + 8 && ciphertext[0] == X3dhLite.VERSION) {
                 // Incoming X3DH header: recompute the shared secret and reset the recv chain.
@@ -118,6 +137,16 @@ class SecureSessionManagerImpl(
             if (offset > 0) {
                 val bundleData = identityManager.ensureIdentity()
                 val header = ciphertext.copyOfRange(0, offset)
+                // The header carries the initiator's X25519 identity point; reject a
+                // header whose identity differs from the pinned one before touching
+                // the session, then pin it once the AEAD tag confirms possession.
+                val initiatorIdentity = header.copyOfRange(33, 65)
+                val pinned = pinStore.x25519(peer.value)
+                if (pinned != null && !pinned.contentEquals(initiatorIdentity)) {
+                    DiagLog.e(TAG, "decryptFromPeer: IDENTITY KEY CHANGED for ${peer.value.take(8)} - refusing (possible MITM)")
+                    throw SecurityException("Initiator identity key changed for $peer (possible MITM)")
+                }
+                if (pinned == null) pinAfterSuccess = initiatorIdentity
                 val opkId = ByteBuffer.wrap(header, 65, 8).long
                 val opkPriv = if (opkId >= 0) identityManager.consumeOneTimePrekey(opkId)?.private else null
                 val sk = X3dhLite.respond(
@@ -142,8 +171,11 @@ class SecureSessionManagerImpl(
             val nonce = ByteArray(12)
             ByteBuffer.wrap(nonce, 4, 8).putLong(seq)
             val body = ciphertext.copyOfRange(offset + 8, ciphertext.size)
-            Result.success(engine.aesGcmDecrypt(mk, nonce, body, aad))
+            val plaintext = engine.aesGcmDecrypt(mk, nonce, body, aad)
+            pinAfterSuccess?.let { pinStore.pinX25519(peer.value, it) }
+            Result.success(plaintext)
         } catch (e: Exception) {
+            if (createdHere) sessions.remove(peer.value)
             DiagLog.e(TAG, "decryptFromPeer FAILED from=${peer.value.take(8)} offset=$offset ct=${ciphertext.size}", e)
             Result.failure(e)
         }

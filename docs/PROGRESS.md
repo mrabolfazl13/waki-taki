@@ -728,3 +728,16 @@ fetch & pick channel -> wait approval -> dumped back to online Home). Replaced w
 - **بازطراحی ظاهری:** پالت زمردی/فیروزه‌ای جدید با گرادیان‌ها و پس‌زمینهٔ گلوی ملایم، حالت روشن/تاریک بازطراحی‌شده، کارت‌های شیشه‌ای `rounded-2xl` با سایه، دکمه‌های گرادیانی، ورودی/انتخاب‌گرهای جدید، جدول‌های کادردار، بج‌ها و حالت‌های بارگذاری/خطا/خالی جدید و `PageHeader` یکپارچه.
 - **صفحات:** صفحهٔ ورود دوستونه با پنل معرفی برند و موج صوتی؛ داشبورد با هدر قهرمان، تاریخ فارسی، کارت‌های آماری آیکون‌دار و نمودار جدید؛ سایدبار/هدر شیشه‌ای با مسیر صفحه، نشان E2E و منوی موبایل بازطراحی‌شده؛ همهٔ صفحات مدیریتی هدر و ظاهر هماهنگ گرفتند.
 - **تست‌ها:** `npm run typecheck` سبز؛ **20/20 تست Vitest** سبز؛ `npm run build` موفق (خروجی فونت‌ها در `dist/assets/vazirmatn-*.woff2`).
+
+
+## 0.5.0 (versionCode 23) — سخت‌سازی امنیت صدای گروهی — 2026-12-25
+- **نسخه:** `versionCode 23` / `versionName "0.5.0"` (همگام‌سازی `APP_VERSION` و `web/package.json` روی `0.5.0`).
+- **پدینگ و AAD (`SenderKeyManager`):** فریم `STV2` با بلوک ثابت ۵۱۲ بایتی (magic 4 + length 2 + payload + padding تصادفی) تا طول یکسان صحبت/سکوت VAD؛ AAD نسخهٔ ۲ شامل کانال، Epoch، فرستنده و seq؛ سازگاری خواندن با فریم قدیمی پس از تأیید AEAD؛ صفر کردن بذرهای قدیمی/کش HKDF در چرخش و جایگزینی؛ اعتبارسنجی تطابق channel/sender/epoch پاکت با نشست جفتی، رد Epoch قدیمی، ریست پنجرهٔ تکرار در rekey هم‌Epoch.
+- **پین هویت (`PeerPinStore.kt` / `SecureSessionManagerImpl`):** پین TOFU X25519+Ed25519 در `SecretStore` مهرشده (DI در `NetworkModule`)، رد fail-closed باندل جایگزین در `ensureSession` و هدر جعلی X3DH در `decryptFromPeer`، پین فقط پس از تأیید AEAD.
+- **Epoch هماهنگ و چرخش با تغییر عضو:** `GroupKeyManager.syncEpoch` (پیش‌فرض no-op برای تست‌ها)؛ `SessionController` از `joined.epoch` و `channel.event.epoch` همگام می‌شود؛ `WsEvent.ChannelEvent.epoch`؛ `ChannelManager.rotateEpoch` (فراخوانی REST + به‌روزرسانی Room؛ محلی unsupported) و `ChannelViewModel.rotateEpoch` ابتدا سرور سپس `syncEpoch`؛ `LocalHostServer` نگه‌داری `channelEpochs`، افزایش با leave/revoke/close، مقدار واقعی در `joined`، رویداد `epoch_rotated` و رد فریم با Epoch ناهماهنگ در `handleBinary`.
+- **بک‌اند:** `channels.py` خروج عضو حالا Epoch را می‌چرخاند (`Revocation` + رویداد `member_left` با `epoch` + `epoch_rotated`)؛ `hub.py` هر رویداد دارای `epoch` را به کش سوکت‌ها اعمال می‌کند، با `member_removed`/`member_left` سوکت‌های عضو را جدا و کف را آزاد می‌کند و فریم `leave` را پردازش می‌کند (آزادسازی کف، جداسازی، حذف از `presence:{channel}`).
+- **کانال انتقال:** `OnlineTransport` استفاده از `ws://`/`http://` برای میزبان عمومی را رد می‌کند؛ `SettingsRepository.normalizeServerUrl` آدرس `http://` عمومی را به `https://` ارتقا می‌دهد (loopback/LAN مجاز).
+- **مستندات و UI:** به‌روزرسانی `docs/ARCHITECTURE.md` §3.3 و متن صفحهٔ امنیت (`SecurityScreens.kt`).
+- **تست‌ها:**
+  - اندروید: `MediaSecurityHardeningTest` (۴ تست)، تست Epoch در `LocalHostServerRelayTest`، تست ارتقای HTTPS در `SettingsUrlNormalizationTest`؛ تست‌های واحد `debug` همهٔ ماژول‌ها ⇒ **۸۱ تست، ۰ خطا**؛ `:app:compileDebugKotlin` سبز. اجرای کامل `./gradlew test` (شامل variant ریلیز) به‌دلیل کمبود حافظه/Page File در JVM این محیط متوقف شد؛ در CI کامل اجرا می‌شود.
+  - بک‌اند: تست `test_member_leave_rotates_epoch_and_blocks_old_envelopes` و `TestWSLeave`؛ `pytest -q` ⇒ **76 passed, 1 skipped**؛ `ruff check app tests` سبز.

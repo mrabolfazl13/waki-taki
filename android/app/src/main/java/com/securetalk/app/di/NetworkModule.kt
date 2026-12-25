@@ -363,6 +363,7 @@ object AppModule {
         engine: CryptoEngine,
         identity: DeviceIdentityManager,
         auth: AuthRepository,
+        store: SecretStore,
         @LocalTransportQualifier localTransport: LocalTransport,
         monitor: Provider<ConnectionMonitor>,
     ): SecureSessionManager {
@@ -383,7 +384,14 @@ object AppModule {
             override suspend fun bundleFor(deviceId: com.securetalk.core.common.model.DeviceId): Result<com.securetalk.core.common.model.PreKeyBundleData?> =
                 if (monitor.get().linkMode.value == com.securetalk.core.common.domain.LinkMode.LOCAL) localBundles.bundleFor(deviceId) else auth.bundleFor(deviceId)
         }
-        return SecureSessionManagerImpl(engine, identity, directory)
+        // Persistent TOFU pins in the Keystore-sealed store: a malicious relay or
+        // server that swaps a peer's prekey bundle is detected across restarts.
+        return SecureSessionManagerImpl(
+            engine,
+            identity,
+            directory,
+            com.securetalk.core.security.session.SecretStorePeerPinStore(store),
+        )
     }
 
     @Provides
@@ -480,6 +488,8 @@ object AppModule {
         override suspend fun members(id: com.securetalk.core.common.model.ChannelId) = active.members(id)
         override suspend fun removeMember(id: com.securetalk.core.common.model.ChannelId, userId: com.securetalk.core.common.model.DeviceId) =
             active.removeMember(id, userId)
+        override suspend fun rotateEpoch(id: com.securetalk.core.common.model.ChannelId) =
+            active.rotateEpoch(id)
     }
 
     @Provides

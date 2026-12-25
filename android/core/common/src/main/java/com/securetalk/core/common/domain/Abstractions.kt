@@ -121,6 +121,14 @@ interface GroupKeyManager {
     /** Rotates the epoch (membership change). Returns the new epoch. */
     suspend fun rotateEpoch(channelId: ChannelId): Result<Long>
 
+    /**
+     * Aligns the local sender-key epoch with the authoritative server/host epoch.
+     * Never downgrades: advancing the epoch zeroes old sender/peer keys and replay
+     * windows so removed members and captured ciphertext lose access. Lightweight
+     * test doubles that do not model epochs can keep the default no-op.
+     */
+    suspend fun syncEpoch(channelId: ChannelId, epoch: Long): Result<Unit> = Result.success(Unit)
+
     suspend fun encryptMedia(channelId: ChannelId, plaintextFrame: ByteArray): Result<MediaPacket>
 
     /** Decrypts and validates epoch + replay window; rejects stale epochs and revoked senders. */
@@ -142,6 +150,14 @@ interface ChannelManager {
     suspend fun setChannelEnabled(id: ChannelId, enabled: Boolean): Result<Unit>
     suspend fun members(id: ChannelId): Result<List<Member>>
     suspend fun removeMember(id: ChannelId, userId: DeviceId): Result<Unit>
+
+    /**
+     * Asks the authoritative online backend to rotate the channel epoch. Local
+     * mode keeps the host's fixed epoch; test doubles that do not model epochs
+     * can rely on the default failure.
+     */
+    suspend fun rotateEpoch(id: ChannelId): Result<Long> =
+        Result.failure(UnsupportedOperationException("Epoch rotation is not supported"))
 
     /**
      * Peer devices to hand group sender keys to. Offline there is no prekey

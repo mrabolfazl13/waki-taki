@@ -361,6 +361,27 @@ class TestDeviceRevocation:
             r = ws.get("/api/v1/devices", headers=auth)
             assert r.json() == []
 
+class TestWSLeave:
+    def test_leave_releases_floor_and_detaches_socket(self, ws):
+        ctx = _join_channel(ws)
+        cid, odev = ctx["cid"], ctx["owner_dev"]
+        with ws.websocket_connect(f"/ws?token={ctx['owner']['access_token']}") as w:
+            w.send_json({"type": "join", "data": {"channel_id": cid, "device_id": odev}})
+            assert _recv_until(w, {"joined"})["type"] == "joined"
+            w.send_json({"type": "floor.request", "data": {"channel_id": cid}})
+            assert _recv_until(w, {"floor.granted", "floor.denied"})["type"] == "floor.granted"
+
+            w.send_json({"type": "leave", "data": {"channel_id": cid}})
+            released = _recv_until(w, {"floor.released"}, limit=20)
+            assert released["type"] == "floor.released"
+
+            # The socket is detached immediately and can no longer send media
+            # until it explicitly re-joins.
+            w.send_bytes(MEDIA_HEADER.pack(1, bytes.fromhex(odev), 1) + b"after-leave")
+            err = _recv_until(w, {"error"}, limit=10)
+            assert err["data"]["code"] == "not_joined"
+
+
 class TestWSFrameRateLimits:
     def test_join_frame_rate_limit_is_ten_per_ten_seconds_per_device(self, ws):
         ctx = _join_channel(ws)

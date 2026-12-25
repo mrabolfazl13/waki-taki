@@ -25,6 +25,18 @@ class SettingsUrlNormalizationTest {
     }
 
     @Test
+    fun `upgrades cleartext http for public hosts to https`() {
+        assertEquals(
+            "https://wakitaki.sadsirco.ir",
+            SettingsRepository.normalizeServerUrl("http://wakitaki.sadsirco.ir/"),
+        )
+        assertEquals(
+            "https://chat.example.com",
+            SettingsRepository.normalizeServerUrl("http://chat.example.com/api/v1"),
+        )
+    }
+
+    @Test
     fun `blank falls back to default`() {
         assertEquals("https://wakitaki.sadsirco.ir", SettingsRepository.normalizeServerUrl("   "))
     }

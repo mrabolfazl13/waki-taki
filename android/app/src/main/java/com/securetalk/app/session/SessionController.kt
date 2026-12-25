@@ -183,8 +183,13 @@ class SessionController @Inject constructor(
         cacheRosterPeers(event.channelId.value, event.present)
         scope.launch { channelDao.updateEnabled(event.channelId.value, event.enabled) }
         scope.launch {
-            (envelopeTransport as? com.securetalk.core.network.impl.EnvelopeTransportImpl)
-                ?.fetchPending(event.channelId)
+            // `joined` carries the authoritative server/host epoch. Syncing here
+            // wipes any sender keys from a previous epoch and makes our first
+            // press generate/distribute a key for the current epoch (previously
+            // the client invented epoch 0 and the backend rejected every frame).
+            groupKeyManager.syncEpoch(event.channelId, event.epoch)
+            val restTransport = envelopeTransport as? com.securetalk.core.network.impl.EnvelopeTransportImpl
+            restTransport?.fetchPending(event.channelId)
                 ?.onSuccess { envelopes ->
                     envelopes.forEach { groupKeyManager.handleEnvelopeReceived(it) }
                 }
@@ -270,9 +275,17 @@ class SessionController @Inject constructor(
     }
 
     private fun onChannelEvent(event: WsEvent.ChannelEvent) {
-        if (event.kind == WsEvent.ChannelEventKind.EPOCH_ROTATED && event.channelId == activeChannel.get()) {
-            scope.launch {
-                // new epoch: fetch envelopes addressed to us (online REST path)
+        scope.launch {
+            // Any membership change / rotation that carries a newer epoch wipes
+            // old sender keys and replay windows immediately. A removed/left
+            // member therefore cannot decrypt later audio even if they kept the
+            // previous sender key.
+            event.epoch?.let { groupKeyManager.syncEpoch(event.channelId, it) }
+            if (event.channelId == activeChannel.get() &&
+                event.kind != WsEvent.ChannelEventKind.CHANNEL_CLOSED
+            ) {
+                // fetch envelopes addressed to us (online REST path). Local
+                // envelopes arrive through the WS relay collector above.
                 (envelopeTransport as? com.securetalk.core.network.impl.EnvelopeTransportImpl)
                     ?.fetchPending(event.channelId)
                     ?.onSuccess { envelopes -> envelopes.forEach { groupKeyManager.handleEnvelopeReceived(it) } }

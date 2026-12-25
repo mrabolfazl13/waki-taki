@@ -202,6 +202,18 @@ class ChannelManagerImpl(
         Result.failure(e)
     }
 
+    /**
+     * Asks the backend to advance the channel epoch. The authoritative value is
+     * synced into Room here and reaches every member through `channel.event`.
+     */
+    override suspend fun rotateEpoch(id: ChannelId): Result<Long> = try {
+        val newEpoch = api.rotateEpoch(id.value).epoch
+        channelDao.updateEpoch(id.value, newEpoch)
+        Result.success(newEpoch)
+    } catch (e: Exception) {
+        Result.failure(e)
+    }
+
     private fun ChannelEntity.toInfo() = ChannelInfo(
         id = ChannelId(id),
         name = name,

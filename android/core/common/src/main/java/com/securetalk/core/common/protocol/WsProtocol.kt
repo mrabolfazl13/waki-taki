@@ -143,7 +143,13 @@ sealed interface WsEvent {
         val bundle: PreKeyBundleData?,
     ) : WsEvent
     enum class ChannelEventKind { MEMBER_JOINED, MEMBER_LEFT, MEMBER_REMOVED, EPOCH_ROTATED, CHANNEL_CLOSED }
-    data class ChannelEvent(val channelId: ChannelId, val kind: ChannelEventKind, val detail: String) : WsEvent
+    data class ChannelEvent(
+        val channelId: ChannelId,
+        val kind: ChannelEventKind,
+        val detail: String,
+        /** Authoritative epoch carried by epoch_rotated / member_removed events. */
+        val epoch: Long? = null,
+    ) : WsEvent
     /** Owner opened/closed PTT; local channel cache follows the server. */
     data class ChannelEnabled(val channelId: ChannelId, val enabled: Boolean) : WsEvent
     data object Pong : WsEvent
@@ -332,6 +338,7 @@ object WsProtocol {
                         channelId,
                         channelEventKind(str("event") ?: str("kind")),
                         str("detail") ?: "",
+                        long("epoch"),
                     )
                 }
             }

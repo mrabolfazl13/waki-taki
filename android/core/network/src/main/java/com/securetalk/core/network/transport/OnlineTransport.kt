@@ -34,6 +34,15 @@ class OnlineTransport(
         // baseUrl is the server origin (no /api/v1); append the WS path exactly once.
         // Read on every connect/reconnect so a runtime server-URL change applies.
         val httpUrl = baseUrl().trimEnd('/').toHttpUrl()
+        val host = httpUrl.host.lowercase()
+        val local = host == "localhost" || host == "127.0.0.1" || host == "::1" ||
+            host.startsWith("10.") || host.startsWith("192.168.") ||
+            Regex("^172\\.(1[6-9]|2\\d|3[01])\\.").containsMatchIn(host)
+        if (httpUrl.scheme != "https" && !local) {
+            // Fail closed on cleartext online sockets: the WS URL carries the auth
+            // token and the session metadata. LAN/offline mode uses LocalTransport.
+            error("HTTPS/WSS is required for non-local server $host")
+        }
         val wsUrl = httpUrl.newBuilder()
             .scheme(if (httpUrl.scheme == "https") "wss" else "ws")
             .addPathSegment("api")

@@ -17,7 +17,7 @@ from ..core.flags import effective_flags
 from ..core.ratelimit import check_rate_limit
 from ..deps import get_current_user, get_db, get_redis, record_security_event
 from ..floor_control import service as floor
-from ..models import Channel, Device, Invite, MemberRole, Membership, Role, User, utcnow
+from ..models import Channel, Device, Invite, MemberRole, Membership, Revocation, Role, User, utcnow
 from ..schemas import (
     ChannelEnabledIn,
     ChannelIn,
@@ -258,10 +258,28 @@ async def leave_channel(
     if membership is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not_a_member")
     await session.delete(membership)
+    # Membership change -> rotate the channel epoch. Without this a member who
+    # voluntarily left kept the current sender-key epoch in their head/process
+    # and could still decrypt captured frames (on a shared LAN in local mode or
+    # via any retained relay copy). A new epoch means fresh sender keys and
+    # rejected stale ciphertext for everyone else.
+    channel = await session.get(Channel, channel_id)
+    epoch = channel.epoch if channel is not None else 1
+    if channel is not None:
+        channel.epoch += 1
+        epoch = channel.epoch
+        session.add(Revocation(channel_id=channel_id, epoch=epoch))
     await session.commit()
     await redis.publish(
         f"events:{channel_id}",
-        json.dumps({"channel_id": channel_id, "event": "member_left", "user_id": user.id}),
+        json.dumps({
+            "channel_id": channel_id, "event": "member_left",
+            "user_id": user.id, "epoch": epoch,
+        }),
+    )
+    await redis.publish(
+        f"events:{channel_id}",
+        json.dumps({"channel_id": channel_id, "event": "epoch_rotated", "epoch": epoch}),
     )
 
 

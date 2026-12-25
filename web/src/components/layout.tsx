@@ -186,7 +186,7 @@ export function AppLayout() {
       <div className="space-y-2 border-t border-border/60 p-3">
         <div className="flex items-center justify-between rounded-xl bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
           <span>نسخهٔ پنل</span>
-          <span className="font-semibold tabular-nums" dir="ltr">۰.۴.۰</span>
+          <span className="font-semibold tabular-nums" dir="ltr">۰.۵.۰</span>
         </div>
         <Button variant="outline" size="sm" className="w-full" onClick={handleLogout}>
           خروج از حساب
