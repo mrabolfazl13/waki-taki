@@ -2,6 +2,14 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+html {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
+}
+
 @theme {
   --color-background: hsl(220 20% 98%);
   --color-foreground: hsl(220 15% 12%);

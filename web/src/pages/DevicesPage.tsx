@@ -1,6 +1,7 @@
 import GenericListPage, { TruncatedId, UnknownBadge } from "./GenericListPage";
 import { deviceSchema, type Device } from "../lib/schemas";
 import { Badge } from "../components/ui/badge";
+import { formatDate } from "../lib/utils";
 
 export default function DevicesPage() {
   return (
@@ -26,7 +27,7 @@ export default function DevicesPage() {
         },
         {
           header: "تاریخ ثبت",
-          cell: (d) => (d.registered_at ? new Date(d.registered_at).toLocaleDateString("fa-IR") : "—"),
+          cell: (d) => formatDate(d.registered_at),
         },
       ]}
     />

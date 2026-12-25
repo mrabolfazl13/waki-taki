@@ -40,21 +40,38 @@ const navGroups: NavGroup[] = [
   },
 ];
 
-function ThemeToggle() {
-  const [dark, setDark] = useState<boolean>(() =>
-    window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true,
-  );
+const THEME_KEY = "securetalk.admin.theme";
+
+function readInitialDark(): boolean {
+  try {
+    const stored = window.localStorage.getItem(THEME_KEY);
+    if (stored === "dark") return true;
+    if (stored === "light") return false;
+  } catch {
+    /* storage may be unavailable in private mode */
+  }
+  return window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ?? true;
+}
+
+export function ThemeToggle() {
+  const [dark, setDark] = useState<boolean>(readInitialDark);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
+    try {
+      window.localStorage.setItem(THEME_KEY, dark ? "dark" : "light");
+    } catch {
+      /* ignore quota/private-mode errors */
+    }
   }, [dark]);
 
   return (
     <Button
       variant="ghost"
       size="sm"
-      aria-label={dark ? "حالت روشن" : "حالت تاریک"}
+      aria-label={dark ? "تغییر به حالت روشن" : "تغییر به حالت تاریک"}
       title={dark ? "حالت روشن" : "حالت تاریک"}
+      aria-pressed={dark}
       onClick={() => setDark((d) => !d)}
     >
       {dark ? "☀ روشن" : "☾ تاریک"}
@@ -93,6 +110,15 @@ export function AppLayout() {
   const queryClient = useQueryClient();
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileOpen]);
+
   const handleLogout = async () => {
     await logout();
     queryClient.clear();
@@ -125,7 +151,7 @@ export function AppLayout() {
                       }`
                     }
                   >
-                    <span className="w-4 text-center text-xs opacity-70" aria-hidden="true">
+                    <span className="grid w-4 place-items-center text-xs opacity-70" aria-hidden="true">
                       {item.icon}
                     </span>
                     {item.label}
@@ -156,7 +182,14 @@ export function AppLayout() {
       {/* mobile top bar */}
       <header className="sticky top-0 z-40 flex items-center justify-between border-b border-border bg-card px-4 py-2 lg:hidden">
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={() => setMobileOpen((o) => !o)} aria-label="منو">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setMobileOpen((o) => !o)}
+            aria-label={mobileOpen ? "بستن منو" : "باز کردن منو"}
+            aria-expanded={mobileOpen}
+            aria-controls="mobile-navigation"
+          >
             ☰
           </Button>
           <Brand compact />
@@ -169,9 +202,20 @@ export function AppLayout() {
         </div>
       </header>
       {mobileOpen && (
-        <aside className="fixed inset-x-0 top-[49px] z-40 max-h-[calc(100vh-49px)] overflow-y-auto border-b border-border bg-card lg:hidden">
-          {sidebar}
-        </aside>
+        <>
+          <button
+            type="button"
+            aria-label="بستن منوی کناری"
+            className="fixed inset-0 top-[49px] z-30 cursor-default bg-black/30 lg:hidden"
+            onClick={() => setMobileOpen(false)}
+          />
+          <aside
+            id="mobile-navigation"
+            className="fixed inset-x-0 top-[49px] z-40 max-h-[calc(100vh-49px)] overflow-y-auto border-b border-border bg-card shadow-lg lg:hidden"
+          >
+            {sidebar}
+          </aside>
+        </>
       )}
 
       {/* desktop sidebar */}

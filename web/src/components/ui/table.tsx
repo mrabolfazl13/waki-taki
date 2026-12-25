@@ -26,7 +26,7 @@ export function TableRow({ className, ...props }: HTMLAttributes<HTMLTableRowEle
 export function TableHead({ className, ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
   return (
     <th
-      className={cn("h-10 px-3 text-left align-middle text-xs font-semibold uppercase tracking-wide text-muted-foreground", className)}
+      className={cn("h-10 px-3 text-start align-middle text-xs font-semibold tracking-wide text-muted-foreground", className)}
       {...props}
     />
   );

@@ -26,6 +26,8 @@ jobs:
       - name: Typecheck
         # Use the workspace binary (never npx, which can fetch the wrong tsc).
         run: npm run typecheck
+      - name: Unit tests
+        run: npm test
       - name: Build
         run: npm run build
       - name: Upload dist artifact

@@ -14,6 +14,7 @@
  */
 import {
   adminConfigSchema,
+  adminRealtimeSchema,
   adminSettingsSchema,
   auditLogSchema,
   channelSchema,
@@ -92,6 +93,7 @@ async function main(): Promise<number> {
   await call("GET /admin/security-events", "/admin/security-events", authed, listSchema(securityEventSchema));
   await call("GET /admin/audit", "/admin/audit", authed, listSchema(auditLogSchema));
   await call("GET /admin/health", "/admin/health", authed, healthSchema);
+  await call("GET /admin/realtime", "/admin/realtime", authed, adminRealtimeSchema);
   await call("GET /admin/config", "/admin/config", authed, adminConfigSchema);
   await call("GET /admin/settings", "/admin/settings", authed, adminSettingsSchema);
   await call("GET /admin/memberships", "/admin/memberships", authed, listSchema(membershipSchema));

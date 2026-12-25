@@ -94,7 +94,7 @@ export async function api<T>(
     } else {
       clearTokens();
       window.dispatchEvent(new Event(AUTH_INVALIDATED));
-      throw new ApiError(401, "Session expired. Please sign in again.");
+      throw new ApiError(401, "نشست منقضی شده است؛ دوباره وارد شوید.");
     }
   }
 
@@ -103,7 +103,7 @@ export async function api<T>(
   }
 
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = `درخواست ناموفق بود (${res.status})`;
     try {
       const data = (await res.json()) as { detail?: unknown };
       if (typeof data.detail === "string") message = data.detail;
@@ -117,11 +117,11 @@ export async function api<T>(
   try {
     json = await res.json();
   } catch {
-    throw new ApiError(res.status, "Response was not valid JSON", true);
+    throw new ApiError(res.status, "پاسخ سرور JSON معتبر نبود.", true);
   }
   const parsed = schema.safeParse(json);
   if (!parsed.success) {
-    throw new ApiError(res.status, "Response did not match the expected API schema", true);
+    throw new ApiError(res.status, "ساختار پاسخ سرور با قرارداد مورد انتظار هم‌خوانی ندارد.", true);
   }
   return parsed.data;
 }
@@ -132,10 +132,10 @@ export async function api<T>(
  */
 export async function apiPublic<T>(path: string, schema: z.ZodType<T>): Promise<T> {
   const res = await fetch(path, { headers: { Accept: "application/json" } });
-  if (!res.ok) throw new ApiError(res.status, `Request failed (${res.status})`);
+  if (!res.ok) throw new ApiError(res.status, `درخواست ناموفق بود (${res.status})`);
   if (res.status === 204) return undefined as T;
   const parsed = schema.safeParse(await res.json());
-  if (!parsed.success) throw new ApiError(res.status, "Response did not match the expected API schema", true);
+  if (!parsed.success) throw new ApiError(res.status, "ساختار پاسخ سرور با قرارداد مورد انتظار هم‌خوانی ندارد.", true);
   return parsed.data;
 }
 

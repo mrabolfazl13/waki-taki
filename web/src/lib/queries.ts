@@ -3,6 +3,7 @@ import { z } from "zod";
 import { api, ApiError } from "./api";
 import {
   adminConfigSchema,
+  adminRealtimeSchema,
   adminSettingsSchema,
   auditLogSchema,
   channelSchema,
@@ -11,6 +12,7 @@ import {
   securityEventSchema,
   userSchema,
   type AdminConfig,
+  type AdminRealtime,
   type AdminSettings,
   type AdminSettingsInput,
   type AuditLog,
@@ -83,6 +85,16 @@ export function useAdminList<T>(key: string, path: string, item: z.ZodType<T>) {
   return useQuery<T[], ApiError>({
     queryKey: ["admin", key],
     queryFn: () => api(path, listSchema(item)),
+    retry: false,
+  });
+}
+
+/** Live WS + floor-lease snapshot (GET /admin/realtime). Refresh every 5s. */
+export function useAdminRealtime() {
+  return useQuery<AdminRealtime, ApiError>({
+    queryKey: ["admin", "realtime"],
+    queryFn: () => api("/admin/realtime", adminRealtimeSchema),
+    refetchInterval: 5000,
     retry: false,
   });
 }

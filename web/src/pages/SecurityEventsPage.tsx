@@ -2,54 +2,106 @@ import { useMemo, useState } from "react";
 import { useSecurityEvents } from "../lib/queries";
 import { SeverityBadge } from "../components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
-import { Label, Select } from "../components/ui/input";
+import { Input, Label, Select } from "../components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
-import { formatDateTime } from "../lib/utils";
+import {
+  SECURITY_EVENT_TYPES,
+  securityEventHint,
+  securityEventLabel,
+  severityFa,
+} from "../lib/labels";
+import { formatDateTime, formatDetail, formatNumber } from "../lib/utils";
 
 const SEVERITIES = ["all", "critical", "high", "medium", "low", "info"] as const;
-
-function renderDetail(detail: unknown): string {
-  if (detail === undefined || detail === null) return "—";
-  if (typeof detail === "string") return detail;
-  try {
-    return JSON.stringify(detail);
-  } catch {
-    return String(detail);
-  }
-}
 
 export default function SecurityEventsPage() {
   const events = useSecurityEvents();
   const [severity, setSeverity] = useState<(typeof SEVERITIES)[number]>("all");
+  const [eventType, setEventType] = useState<string>("all");
+  const [search, setSearch] = useState("");
+
+  const typeOptions = useMemo(() => {
+    const seen = new Set<string>(SECURITY_EVENT_TYPES);
+    for (const event of events.data ?? []) seen.add(event.type);
+    return Array.from(seen).sort();
+  }, [events.data]);
 
   const filtered = useMemo(() => {
     if (!events.data) return null;
-    return severity === "all" ? events.data : events.data.filter((e) => e.severity.toLowerCase() === severity);
-  }, [events.data, severity]);
+    const q = search.trim().toLowerCase();
+    return events.data.filter((event) => {
+      if (severity !== "all" && event.severity.toLowerCase() !== severity) return false;
+      if (eventType !== "all" && event.type !== eventType) return false;
+      if (!q) return true;
+      const haystack = [
+        event.type,
+        securityEventLabel(event.type),
+        securityEventHint(event.type),
+        event.channel_id ?? "",
+        event.user_id ?? "",
+        formatDetail(event.detail),
+      ]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [events.data, severity, eventType, search]);
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold">رویدادهای امنیتی</h1>
-          <p className="text-sm text-muted-foreground">Server-recorded events, filterable by severity.</p>
+          <h1 className="text-2xl font-bold">رویدادهای امنیتی</h1>
+          <p className="text-sm text-muted-foreground">
+            رویدادهای ثبت‌شده توسط سرور، شامل محدودیت‌های نرخ WebSocket (فاز ۴) و بازپخش/عدم تطابق Epoch؛
+            کد خام هر رویداد برای عیب‌یابی در کنار عنوان فارسی نمایش داده می‌شود.
+          </p>
         </div>
         {events.isSuccess && (
-          <div className="flex items-center gap-2">
-            <Label htmlFor="severity-filter">Severity</Label>
-            <Select
-              id="severity-filter"
-              value={severity}
-              onChange={(e) => setSeverity(e.target.value as (typeof SEVERITIES)[number])}
-              className="w-36"
-            >
-              {SEVERITIES.map((s) => (
-                <option key={s} value={s}>
-                  {s === "all" ? "All severities" : s}
-                </option>
-              ))}
-            </Select>
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="space-y-1">
+              <Label htmlFor="severity-filter">شدت</Label>
+              <Select
+                id="severity-filter"
+                value={severity}
+                onChange={(e) => setSeverity(e.target.value as (typeof SEVERITIES)[number])}
+                className="w-36"
+              >
+                {SEVERITIES.map((s) => (
+                  <option key={s} value={s}>
+                    {s === "all" ? "همهٔ شدت‌ها" : severityFa(s)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="type-filter">نوع رویداد</Label>
+              <Select
+                id="type-filter"
+                value={eventType}
+                onChange={(e) => setEventType(e.target.value)}
+                className="w-56"
+              >
+                <option value="all">همهٔ انواع</option>
+                {typeOptions.map((type) => (
+                  <option key={type} value={type}>
+                    {securityEventLabel(type)}
+                  </option>
+                ))}
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="event-search">جست‌وجو</Label>
+              <Input
+                id="event-search"
+                type="search"
+                placeholder="نوع، کانال، کاربر یا جزئیات…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-56"
+              />
+            </div>
           </div>
         )}
       </div>
@@ -60,24 +112,27 @@ export default function SecurityEventsPage() {
         <ErrorState message={events.error.message} onRetry={() => events.refetch()} />
       ) : filtered === null || filtered.length === 0 ? (
         <EmptyState
-          title={severity === "all" ? "No security events" : `No ${severity} events`}
+          title={events.data && events.data.length > 0 ? "رویدادی با این فیلتر یافت نشد" : "رویداد امنیتی ثبت نشده است"}
           description={
-            severity === "all"
-              ? "The server reports zero recorded security events."
-              : "No events at this severity have been recorded."
+            events.data && events.data.length > 0
+              ? "فیلترهای شدت، نوع یا جست‌وجو را تغییر دهید."
+              : "سرور هیچ رویداد امنیتی ثبت‌شده‌ای گزارش نمی‌کند."
           }
         />
       ) : (
         <Card>
           <CardHeader>
-            <CardTitle>رویدادها</CardTitle>
-            <CardDescription>{filtered.length.toLocaleString("fa-IR")} رویداد</CardDescription>
+            <CardTitle>فهرست رویدادها</CardTitle>
+            <CardDescription>
+              {formatNumber(filtered.length)} رویداد از {formatNumber(events.data?.length ?? 0)} رویداد دریافتی
+              {search || severity !== "all" || eventType !== "all" ? " (فیلترشده)" : ""}
+            </CardDescription>
           </CardHeader>
           <CardContent>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>نوع</TableHead>
+                  <TableHead>رویداد</TableHead>
                   <TableHead>شدت</TableHead>
                   <TableHead>کانال</TableHead>
                   <TableHead>کاربر</TableHead>
@@ -88,14 +143,30 @@ export default function SecurityEventsPage() {
               <TableBody>
                 {filtered.map((e) => (
                   <TableRow key={e.id}>
-                    <TableCell className="font-medium">{e.type}</TableCell>
+                    <TableCell className="min-w-[16rem]">
+                      <div className="font-medium">{securityEventLabel(e.type)}</div>
+                      <div className="font-mono text-[11px] text-muted-foreground" dir="ltr">
+                        {e.type}
+                      </div>
+                      <div className="mt-0.5 text-xs text-muted-foreground">{securityEventHint(e.type)}</div>
+                    </TableCell>
                     <TableCell>
                       <SeverityBadge severity={e.severity} />
                     </TableCell>
-                    <TableCell className="text-muted-foreground">{e.channel_id ?? "—"}</TableCell>
-                    <TableCell className="text-muted-foreground">{e.user_id ?? "—"}</TableCell>
-                    <TableCell className="max-w-[24ch] truncate text-muted-foreground" title={renderDetail(e.detail)}>
-                      {renderDetail(e.detail)}
+                    <TableCell>
+                      <span className="block max-w-[16ch] truncate font-mono text-xs text-muted-foreground" title={e.channel_id ?? undefined} dir="ltr">
+                        {e.channel_id ?? "—"}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <span className="block max-w-[16ch] truncate font-mono text-xs text-muted-foreground" title={e.user_id ?? undefined} dir="ltr">
+                        {e.user_id ?? "—"}
+                      </span>
+                    </TableCell>
+                    <TableCell className="max-w-[26ch]">
+                      <pre className="max-h-24 overflow-auto whitespace-pre-wrap break-all rounded bg-muted/50 p-1.5 text-[11px] text-muted-foreground" dir="ltr">
+                        {formatDetail(e.detail)}
+                      </pre>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-muted-foreground">
                       {e.created_at ? formatDateTime(e.created_at) : "—"}

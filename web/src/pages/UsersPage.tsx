@@ -7,6 +7,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Input } from "../components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { roleFa } from "../lib/labels";
+import { formatDate } from "../lib/utils";
 
 export default function UsersPage() {
   const users = useUsers();
@@ -93,7 +95,7 @@ export default function UsersPage() {
                       {u.id}
                     </TableCell>
                     <TableCell>
-                      <Badge variant={u.role === "admin" ? "default" : "secondary"}>{u.role}</Badge>
+                      <Badge variant={u.role === "admin" ? "default" : "secondary"}>{roleFa(u.role)}</Badge>
                     </TableCell>
                     <TableCell>
                       {u.disabled ? (
@@ -103,7 +105,7 @@ export default function UsersPage() {
                       )}
                     </TableCell>
                     <TableCell className="text-muted-foreground">
-                      {u.created_at ? new Date(u.created_at).toLocaleDateString("fa-IR") : "—"}
+                      {formatDate(u.created_at)}
                     </TableCell>
                     <TableCell className="text-end">
                       <Button

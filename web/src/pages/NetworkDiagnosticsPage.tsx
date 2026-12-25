@@ -31,6 +31,8 @@ async function probe(path: string, isPublic = false): Promise<ProbeResult> {
   }
 }
 
+const PROBE_PATHS = ["/health", "/admin/health", "/admin/realtime", "/admin/users"];
+
 export default function NetworkDiagnosticsPage() {
   const [probes, setProbes] = useState<ProbeResult[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,12 +47,15 @@ export default function NetworkDiagnosticsPage() {
 
   const runProbes = async () => {
     setBusy(true);
-    const results: ProbeResult[] = [];
-    for (const path of ["/health", "/admin/health", "/admin/users"]) {
-      results.push(await probe(path, path === "/health"));
+    try {
+      const results: ProbeResult[] = [];
+      for (const path of PROBE_PATHS) {
+        results.push(await probe(path, path === "/health"));
+      }
+      setProbes(results);
+    } finally {
+      setBusy(false);
     }
-    setProbes(results);
-    setBusy(false);
   };
 
   const backendReachable = liveness.isSuccess;
@@ -60,49 +65,50 @@ export default function NetworkDiagnosticsPage() {
       <div>
         <h1 className="text-2xl font-semibold">عیب‌یابی شبکه</h1>
         <p className="text-sm text-muted-foreground">
-          Real round-trip latency measurements from this browser to the backend API. No synthetic or cached values.
+          اندازه‌گیری واقعی رفت‌وبرگشت از همین مرورگر تا API بک‌اند؛ هیچ مقدار ساختگی یا کش‌شده‌ای نمایش داده
+          نمی‌شود.
         </p>
       </div>
 
-      <Card>
+      <Card className="rounded-2xl">
         <CardHeader>
           <CardTitle>دسترس‌پذیری سرور</CardTitle>
-          <CardDescription>Continuous probe of GET /health (هر ۳۰ ثانیه)</CardDescription>
+          <CardDescription>پایش پیوستهٔ GET /health (هر ۳۰ ثانیه)</CardDescription>
         </CardHeader>
         <CardContent>
           {liveness.isPending ? (
             <LoadingState />
           ) : liveness.isError ? (
-            <ErrorState message={`Backend not reachable: ${liveness.error.message}`} onRetry={() => liveness.refetch()} />
+            <ErrorState message={`سرور در دسترس نیست: ${liveness.error.message}`} onRetry={() => liveness.refetch()} />
           ) : (
             <div className="flex items-center gap-3">
-              <Badge variant="success">Reachable</Badge>
-              <span className="text-sm text-muted-foreground">GET /health responded successfully.</span>
+              <Badge variant="success">در دسترس</Badge>
+              <span className="text-sm text-muted-foreground">پاسخ GET /health با موفقیت دریافت شد.</span>
             </div>
           )}
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader className="flex-row items-center justify-between space-y-0">
+      <Card className="rounded-2xl">
+        <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 space-y-0">
           <div>
             <CardTitle>سنجش تأخیر</CardTitle>
-            <CardDescription>اندازه‌گیری درخواستی، یک رفت‌وبرگشت برای هر نقطه پایانی</CardDescription>
+            <CardDescription>یک درخواست واقعی برای هر نقطهٔ پایانی؛ بدون دادهٔ ساختگی.</CardDescription>
           </div>
           <Button onClick={runProbes} disabled={busy}>
-            {busy ? "Probing…" : "Run probes"}
+            {busy ? "در حال سنجش…" : "اجرای سنجش"}
           </Button>
         </CardHeader>
         <CardContent>
           {!probes ? (
             <p className="py-6 text-center text-sm text-muted-foreground">
-              No measurements taken yet. Press “Run probes” to measure.
+              هنوز سنجشی انجام نشده است؛ برای اندازه‌گیری دکمهٔ «اجرای سنجش» را بزنید.
             </p>
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>نقطه پایانی</TableHead>
+                  <TableHead>نقطهٔ پایانی</TableHead>
                   <TableHead>نتیجه</TableHead>
                   <TableHead>وضعیت HTTP</TableHead>
                   <TableHead>رفت‌وبرگشت</TableHead>
@@ -111,10 +117,16 @@ export default function NetworkDiagnosticsPage() {
               <TableBody>
                 {probes.map((p) => (
                   <TableRow key={p.path}>
-                    <TableCell className="font-mono text-xs">{p.path}</TableCell>
-                    <TableCell>{p.ok ? <Badge variant="success">OK</Badge> : <Badge variant="destructive">Failed</Badge>}</TableCell>
-                    <TableCell className="tabular-nums">{p.httpStatus ?? "—"}</TableCell>
-                    <TableCell className="tabular-nums">{p.latencyMs} ms</TableCell>
+                    <TableCell className="font-mono text-xs" dir="ltr">{p.path}</TableCell>
+                    <TableCell>
+                      {p.ok ? <Badge variant="success">موفق</Badge> : <Badge variant="destructive">ناموفق</Badge>}
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {p.httpStatus === null ? "—" : p.httpStatus.toLocaleString("fa-IR")}
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {p.latencyMs.toLocaleString("fa-IR")} میلی‌ثانیه
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -122,7 +134,7 @@ export default function NetworkDiagnosticsPage() {
           )}
           {!backendReachable && !liveness.isPending && (
             <p className="mt-3 text-sm text-warning" role="status">
-              Note: the backend is not reachable right now, so probe results may all fail.
+              توجه: سرور در حال حاضر در دسترس نیست؛ ممکن است نتیجهٔ همهٔ سنجش‌ها ناموفق باشد.
             </p>
           )}
         </CardContent>

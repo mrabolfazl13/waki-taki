@@ -704,3 +704,19 @@ fetch & pick channel -> wait approval -> dumped back to online Home). Replaced w
 | مسیر دسترسی کاربر | میزبان تا QR: ۱ دکمه؛ مهمان تا درخواست ورود: ۱ لمس روی نام گروه؛ تأیید میزبان: ۱ لمس در هاب و داخل کانال | `OfflineHubScreen` (`startQuickGroup`، `joinHostFirstChannel`) و `PendingLocalJoinsCard`/`approveLocalJoin` | VM: دوبار کلیک شروع گروه = یک کانال؛ UI: تأیید داخل کانال با یک کلیک و پنهان‌شدن کارت؛ مسیرهای هاب نیازمند تأیید میدانی |
 | دسترس‌پذیری | حداقل ۴۸dp همهٔ اهداف لمسی؛ `contentDescription` روی آیکون‌های قابل کلیک (تنظیمات، بازنگری، برگشت، منوی سه‌نقطه)؛ مقیاس فونت ۱.۳ برابر بدون بریده‌شدن متن دکمه‌ها | `StMinTouchTarget`/`StIconButton`/`StTopBar` | `Phase4UiTest`: ۴۸dp و `contentDescription` برای برگشت/تنظیمات/منوی کانال، ماندن متن دکمه در مقیاس ۱.۳ (ساختاری)؛ بازبینی چشمی فارسی روی دستگاه در انتظار تست میدانی |
 | تست‌های رگرسیون فاز ۴ | همهٔ تست‌های جدید و قدیمی سبز | `pytest -q` بک‌اند و `./gradlew test` اندروید | بک‌اند: 73 passed, 1 skipped؛ اندروید: `./gradlew test` سبز (همهٔ ماژول‌ها)
+
+
+## 0.3.0 (versionCode 21) — ارتقای کنسول مدیریت وب — 2026-12-25
+- **نسخه:** `versionCode 21` / `versionName "0.3.0"` (همگام‌سازی `APP_VERSION` بک‌اند و `web/package.json` روی `0.3.0`).
+- **بک‌اند (`backend/app/api/admin.py`):**
+  - `GET /admin/realtime` اضافه شد: شمارندهٔ اتصال‌های WebSocket این نمونه از Hub (`ws_connections`, `ws_channels`, `ws_channel_counts`) و اجاره‌های کف صحبت از Redis (`floor:*`/`floorq:*`) شامل `state` (`speaking`/`expired`/`idle`), `holder_device_id`, `remaining_ms`, `queue_length`, `epoch`, `channel_enabled`, `lease_expires_at`/`granted_at`, `redis_ok` و `checked_at`. در صورت خطای Redis/Hub مقدار `null` برمی‌گردد تا پنل صفر کاذب نشان ندهد.
+  - `GET /admin/config` کلیدهای `ws_join_rate_limit`, `ws_join_rate_window_seconds`, `ws_floor_rate_limit`, `ws_floor_rate_window_seconds` را صریحاً ارائه می‌کند (همان مقادیر `floor_rate_*` که در `hub.py` برای join/floor.request استفاده می‌شوند).
+  - تست‌ها: `test_admin_dashboard.py` گیت دسترسی `/admin/realtime`، اسنپ‌شات واقعی با کف فعال/صف/انقضا، نبود کلید حساس، و کلیدهای جدید config را پوشش می‌دهد.
+- **پنل مدیریت (`web/`):**
+  - `RealtimePage` بازنویسی شد (نرخ‌های WS، اجاره‌های کف، اتصال‌های هر کانال، حالت‌های unavailable/empty/error بدون عدد ساختگی)؛ `DashboardPage` کارت لحظه‌ای را از `/admin/realtime` می‌خواند؛ `ConfigurationPage` گروه‌بندی و توضیح فارسی کلیدها (شامل کلیدهای WS) و جست‌وجو دارد؛ `contract-check.ts` نقطهٔ پایانی جدید را اعتبارسنجی می‌کند.
+  - فارسی‌سازی کامل همهٔ صفحات/حالت‌ها: `states.tsx`، `SecurityEventsPage` (به‌همراه نقشهٔ فارسی رویدادهای جدید `ws.join_rate_limited`/`ws.floor_rate_limited`/`media.epoch_mismatch`/`app.crash` و فیلتر شدت/نوع/جست‌وجو)، `AuditLogsPage`، `ServerHealthPage`، `AccessControlPage`، `AdminRolesPage` (انتخاب کاربر از فهرست + اقدام سریع)، `NetworkDiagnosticsPage`، `SystemSettingsPage`، `JoinPage`، `LoginPage`/`UsersPage`/`ChannelsPage`/`DevicesPage`/`MembershipsPage`.
+  - RTL/UX: `TableHead` با `text-start`، تاریخ‌ها/اعداد `fa-IR`، ذخیرهٔ تم در `localStorage` + `color-scheme`، منوی موبایل با `aria-expanded`/`aria-controls`/Escape/پس‌زمینه، `cursor-pointer` دکمه‌ها، تأیید حذف کانال، پیام‌های ذخیره/لغو تنظیمات، ستون Epoch کانال‌ها، `JoinPage` با توکن‌های طراحی و `storeTokens`.
+  - فایل‌های جدید: `web/src/lib/labels.ts` (منبع واحد برچسب‌های فارسی)، `web/vitest.config.ts`، `web/src/test/setup.ts` و ۶ فایل تست (۲۰ تست Vitest): `labels.test.ts`، `utils.test.ts`، `RealtimePage.test.tsx`، `SecurityEventsPage.test.tsx`، `layout.test.tsx`، `SystemSettingsPage.test.tsx`؛ `web/package.json` اسکریپت‌های `test`/`test:watch` و وابستگی‌های dev (Vitest 2.1.9، Testing Library، jsdom) را دارد؛ `package-lock.json` همگام شد؛ CI وب `npm test` را اجرا می‌کند.
+- **تست‌ها:**
+  - بک‌اند: `pytest -q` ⇒ **74 passed, 1 skipped**؛ `ruff check app tests` سبز.
+  - وب: `npm run typecheck` سبز؛ `npm test` ⇒ **20/20 passed**؛ `npm run build` موفق (`vite build`).

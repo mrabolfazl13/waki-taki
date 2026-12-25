@@ -1,4 +1,5 @@
 import type { HTMLAttributes } from "react";
+import { severityFa } from "../../lib/labels";
 import { cn } from "../../lib/utils";
 
 type Variant = "default" | "secondary" | "destructive" | "warning" | "success" | "outline";
@@ -39,5 +40,9 @@ const severityVariant: Record<string, Variant> = {
 
 export function SeverityBadge({ severity }: { severity: string }) {
   const s = severity.toLowerCase();
-  return <Badge variant={severityVariant[s] ?? "outline"}>{severity}</Badge>;
+  return (
+    <Badge variant={severityVariant[s] ?? "outline"} title={severity}>
+      {severityFa(severity)}
+    </Badge>
+  );
 }

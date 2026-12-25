@@ -118,6 +118,50 @@ export type AdminSettings = z.infer<typeof adminSettingsSchema>;
 export const adminSettingsInputSchema = adminSettingsSchema.partial();
 export type AdminSettingsInput = z.infer<typeof adminSettingsInputSchema>;
 
+/**
+ * GET /admin/realtime: live snapshot from the backend hub (WS counts for this
+ * instance) and Redis floor leases. Nullable fields mean "server could not
+ * report this" (e.g. Redis unavailable) and must be shown as unavailable, never
+ * as misleading zeros.
+ */
+export const floorLeaseSchema = z.object({
+  channel_id: z.string(),
+  channel_name: z.string().nullable().optional(),
+  channel_enabled: z.boolean().nullable().optional(),
+  epoch: z.number().int().nullable().optional(),
+  state: z.enum(["speaking", "expired", "idle"]),
+  holder_device_id: z.string().nullable().optional(),
+  lease_expires_at: z.string().nullable().optional(),
+  granted_at: z.string().nullable().optional(),
+  remaining_ms: z.number().int().nonnegative(),
+  queue_length: z.number().int().nonnegative(),
+});
+export type FloorLease = z.infer<typeof floorLeaseSchema>;
+
+export const wsChannelCountSchema = z.object({
+  channel_id: z.string(),
+  channel_name: z.string().nullable().optional(),
+  connections: z.number().int().nonnegative(),
+});
+export type WsChannelCount = z.infer<typeof wsChannelCountSchema>;
+
+export const adminRealtimeSchema = z.object({
+  ws_connections: z.number().int().nonnegative().nullable(),
+  ws_channels: z.number().int().nonnegative().nullable(),
+  ws_channel_counts: z.array(wsChannelCountSchema).nullable(),
+  ws_join_rate_limit: z.number().int().positive(),
+  ws_join_rate_window_seconds: z.number().int().positive(),
+  ws_floor_rate_limit: z.number().int().positive(),
+  ws_floor_rate_window_seconds: z.number().int().positive(),
+  floor_lease_seconds: z.number().int().positive(),
+  floor_queue_depth: z.number().int().positive(),
+  floor_leases: z.array(floorLeaseSchema).nullable(),
+  active_floor_count: z.number().int().nonnegative().nullable(),
+  redis_ok: z.boolean(),
+  checked_at: z.string().nullable().optional(),
+});
+export type AdminRealtime = z.infer<typeof adminRealtimeSchema>;
+
 /** Accept either a bare array or an {items: [...]} envelope. */
 export function listSchema<T>(item: z.ZodType<T, z.ZodTypeDef, unknown>): z.ZodType<T[]> {
   return z.preprocess(

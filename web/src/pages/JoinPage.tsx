@@ -1,7 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useParams, Link } from "react-router-dom";
 import { z } from "zod";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, storeTokens } from "../lib/api";
+import { tokenPairSchema } from "../lib/schemas";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
+import { Input, Label } from "../components/ui/input";
 
 const previewSchema = z.object({
   valid: z.boolean(),
@@ -11,7 +16,7 @@ const previewSchema = z.object({
 });
 
 type Preview = z.infer<typeof previewSchema>;
-type Stage = "loading" | "preview" | "auth" | "joining" | "joined" | "error";
+type Stage = "loading" | "preview" | "joining" | "joined" | "error";
 
 const qrPayloadToCode = (payload: string | undefined): string => {
   if (!payload) return "";
@@ -22,6 +27,14 @@ const qrPayloadToCode = (payload: string | undefined): string => {
   } catch {
     return payload;
   }
+};
+
+const REASON_FA: Record<string, string> = {
+  channel_full: "ظرفیت این گفتگو تکمیل شده است.",
+  invite_expired: "مدت اعتبار این دعوت به پایان رسیده است.",
+  invite_used: "این دعوت قبلاً استفاده شده است.",
+  invite_invalid: "این لینک دعوت نامعتبر است.",
+  channel_disabled: "این گفتگو در حال حاضر غیرفعال است.",
 };
 
 export default function JoinPage() {
@@ -58,9 +71,8 @@ export default function JoinPage() {
         if (!p.valid) {
           setStage("error");
           setMessage(
-            p.reason === "channel_full"
-              ? "ظرفیت این گفتگو تکمیل شده است."
-              : "این لینک دعوت نامعتبر است یا منقضی شده.",
+            (p.reason && REASON_FA[p.reason]) ||
+              "این لینک دعوت نامعتبر است یا منقضی شده.",
           );
         } else {
           setStage("preview");
@@ -81,34 +93,27 @@ export default function JoinPage() {
     setMessage("");
     try {
       if (mode === "register") {
-        await api("/auth/register", z.unknown(), {
+        const pair = await api("/auth/register", tokenPairSchema, {
           method: "POST",
           body: { display_name: displayName, password: password || undefined },
           noAuth: true,
         });
-        const pair = await api(
-          "/auth/login",
-          z.object({ access_token: z.string(), refresh_token: z.string() }),
-          { method: "POST", body: { display_name: displayName, password: password || "" }, noAuth: true },
-        );
-        localStorage.setItem("securetalk.admin.access", pair.access_token);
-        localStorage.setItem("securetalk.admin.refresh", pair.refresh_token);
+        storeTokens(pair.access_token, pair.refresh_token);
       } else {
-        const pair = await api(
-          "/auth/login",
-          z.object({ access_token: z.string(), refresh_token: z.string() }),
-          { method: "POST", body: { display_name: displayName, password }, noAuth: true },
-        );
-        localStorage.setItem("securetalk.admin.access", pair.access_token);
-        localStorage.setItem("securetalk.admin.refresh", pair.refresh_token);
+        const pair = await api("/auth/login", tokenPairSchema, {
+          method: "POST",
+          body: { display_name: displayName, password },
+          noAuth: true,
+        });
+        storeTokens(pair.access_token, pair.refresh_token);
       }
       await join();
     } catch (e) {
       const detail = e instanceof ApiError ? e.message : "خطای نامشخص";
-      setStage("auth");
+      setStage("preview");
       setMessage(
         detail === "invite_required"
-          ? "ثبت‌نام فقط با کد دعوت ادمین ممکن است؛ از ادمین بخواهید برای شما کد ثبت‌نام بسازد."
+          ? "ثبت‌نام فقط با کد دعوت مدیر ممکن است؛ از مدیر بخواهید برای شما کد ثبت‌نام بسازد."
           : detail,
       );
     }
@@ -126,130 +131,140 @@ export default function JoinPage() {
       setStage("joined");
     } catch (e) {
       setStage("error");
-      setMessage(e instanceof ApiError ? e.message : "عضویت ناموفق بود.");
+      setMessage(e instanceof ApiError ? e.message : "عضویت در گفتگو ناموفق بود.");
     }
   }
 
-  const card: React.CSSProperties = {
-    maxWidth: 420,
-    margin: "12vh auto 0",
-    padding: 28,
-    borderRadius: 16,
-    background: "#111721",
-    border: "1px solid #253041",
-    color: "#EDF2F7",
-    fontFamily: "system-ui, sans-serif",
-    textAlign: "right",
-    direction: "rtl" as const,
-  };
-  const input: React.CSSProperties = {
-    width: "100%",
-    boxSizing: "border-box",
-    padding: "10px 12px",
-    borderRadius: 10,
-    border: "1px solid #253041",
-    background: "#0A0E14",
-    color: "#EDF2F7",
-    marginBottom: 12,
-  };
-  const btn: React.CSSProperties = {
-    width: "100%",
-    padding: "11px 0",
-    borderRadius: 10,
-    border: "none",
-    background: "#2EE6A8",
-    color: "#06120D",
-    fontWeight: 700,
-    cursor: "pointer",
-    marginBottom: 8,
-  };
-  const ghost: React.CSSProperties = {
-    ...btn,
-    background: "transparent",
-    border: "1px solid #253041",
-    color: "#8CA0B3",
-  };
-
-  if (stage === "loading") {
-    return (
-      <div style={card}>
-        <p style={{ color: "#8CA0B3" }}>در حال بررسی لینک دعوت…</p>
-      </div>
-    );
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    void authenticate("login");
   }
 
-  if (stage === "error") {
-    return (
-      <div style={card}>
-        <h1 style={{ fontSize: 20, marginBottom: 8 }}>دعوت گفتگوی خصوصی</h1>
-        <p style={{ color: "#FF5470" }}>{message}</p>
-        <p style={{ color: "#8CA0B3", fontSize: 13 }}>
-          اگر فکر می‌کنید این اشتباه است، از دوستتان بخواهید لینک تازه‌ای بفرستد.
-        </p>
-        <Link to="/login" style={{ color: "#2EE6A8" }}>ورود به داشبورد</Link>
-      </div>
-    );
-  }
-
-  if (stage === "joined") {
-    return (
-      <div style={card}>
-        <h1 style={{ fontSize: 22, marginBottom: 8 }}>✓ عضو گفتگو شدید</h1>
-        <p>
-          «{preview?.channel_name}» اکنون در فهرست گفتگوهای شماست.
-        </p>
-        <p style={{ color: "#8CA0B3", fontSize: 13 }}>
-          اپلیکیشن اندروید را باز کنید یا روی دستگاه جدید با همان نام نمایشی وارد شوید.
-        </p>
-        <a href={appLink} style={{ ...btn, display: "block", textAlign: "center", textDecoration: "none" }}>
-          باز کردن در اپلیکیشن
-        </a>
-        <Link to="/" style={{ color: "#8CA0B3", fontSize: 13 }}>بازگشت</Link>
-      </div>
-    );
-  }
-
-  if (stage === "joining") {
-    return (
-      <div style={card}>
-        <p style={{ color: "#8CA0B3" }}>در حال عضویت…</p>
-      </div>
-    );
-  }
-
-  // stage === "preview" or "auth"
   return (
-    <div style={card}>
-      <h1 style={{ fontSize: 22, marginBottom: 4 }}>دعوت به گفتگوی خصوصی</h1>
-      <p style={{ color: "#2EE6A8", fontWeight: 700, marginBottom: 16 }}>
-        «{preview?.channel_name}»
-      </p>
-      {message && <p style={{ color: "#FF5470", fontSize: 13 }}>{message}</p>}
-      <input
-        style={input}
-        placeholder="نام نمایشی"
-        value={displayName}
-        onChange={(e) => setDisplayName(e.target.value)}
-      />
-      <input
-        style={input}
-        type="password"
-        placeholder="رمز عبور (اختیاری در ثبت‌نام)"
-        value={password}
-        onChange={(e) => setPassword(e.target.value)}
-      />
-      <button style={btn} onClick={() => authenticate("login")}>
-        ورود و عضویت
-      </button>
-      <button style={ghost} onClick={() => authenticate("register")}>
-        ساخت حساب جدید و عضویت
-      </button>
-      <p style={{ color: "#8CA0B3", fontSize: 12 }}>
-        با باز کردن این لینک، eligibility عضویت تأیید می‌شود؛ احراز هویت و مجوز سمت سرور همچنان اعمال می‌گردد.
-      </p>
-      <a href={appLink} style={{ color: "#26C6DA", fontSize: 13 }}>
-        باز کردن در اپلیکیشن اندروید (securetalk://)
-      </a>
+    <div className="flex min-h-screen items-center justify-center bg-background p-4">
+      <Card className="w-full max-w-md rounded-2xl shadow-lg">
+        {stage === "loading" && (
+          <CardContent className="py-10 text-center">
+            <p className="text-sm text-muted-foreground">در حال بررسی لینک دعوت…</p>
+          </CardContent>
+        )}
+
+        {stage === "joining" && (
+          <CardContent className="py-10 text-center">
+            <p className="text-sm text-muted-foreground">در حال عضویت در گفتگو…</p>
+          </CardContent>
+        )}
+
+        {stage === "error" && (
+          <>
+            <CardHeader>
+              <CardTitle className="text-lg">دعوت به گفتگوی خصوصی</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-sm text-destructive" role="alert">{message}</p>
+              <p className="text-xs text-muted-foreground">
+                اگر فکر می‌کنید این اشتباه است، از فرستنده بخواهید لینک تازه‌ای بفرستد.
+              </p>
+              <Link to="/login" className="text-sm text-primary hover:underline">
+                ورود به کنسول مدیریت
+              </Link>
+            </CardContent>
+          </>
+        )}
+
+        {stage === "joined" && (
+          <>
+            <CardHeader className="items-center text-center">
+              <Badge variant="success" className="mb-1">عضویت انجام شد ✓</Badge>
+              <CardTitle className="text-lg">عضو گفتگو شدید</CardTitle>
+              <CardDescription>
+                «{preview?.channel_name ?? "گفتگوی خصوصی"}» اکنون در فهرست گفتگوهای شماست.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                اپلیکیشن اندروید را باز کنید یا روی دستگاه جدید با همان نام نمایشی وارد شوید.
+              </p>
+              {appLink && (
+                <a
+                  href={appLink}
+                  className="inline-flex h-10 w-full items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                >
+                  باز کردن در اپلیکیشن
+                </a>
+              )}
+              <Link to="/" className="block text-center text-xs text-muted-foreground hover:text-foreground">
+                بازگشت
+              </Link>
+            </CardContent>
+          </>
+        )}
+
+        {(stage === "preview") && (
+          <>
+            <CardHeader className="items-center text-center">
+              <span className="mb-1 grid size-12 place-items-center rounded-2xl bg-primary text-xl font-extrabold text-primary-foreground shadow" aria-hidden="true">
+                و
+              </span>
+              <CardTitle className="text-lg">دعوت به گفتگوی خصوصی</CardTitle>
+              <CardDescription>
+                {preview?.channel_name ? `«${preview.channel_name}»` : "گفتگوی خصوصی واکیتاکی"}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {message && (
+                <p className="rounded-lg border border-destructive/30 bg-destructive/5 p-2.5 text-xs text-destructive" role="alert">
+                  {message}
+                </p>
+              )}
+              <form onSubmit={handleSubmit} className="space-y-3" noValidate>
+                <div className="space-y-1.5">
+                  <Label htmlFor="join-display-name">نام نمایشی</Label>
+                  <Input
+                    id="join-display-name"
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    required
+                    autoComplete="username"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="join-password">رمز عبور (در ثبت‌نام اختیاری)</Label>
+                  <Input
+                    id="join-password"
+                    type="password"
+                    dir="ltr"
+                    className="text-left"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete="current-password"
+                  />
+                </div>
+                <Button type="submit" className="w-full" disabled={!displayName.trim()}>
+                  ورود و عضویت
+                </Button>
+              </form>
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => void authenticate("register")}
+                disabled={!displayName.trim()}
+              >
+                ساخت حساب جدید و عضویت
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                با باز کردن این لینک فقط اعتبار دعوت بررسی می‌شود؛ احراز هویت و مجوز عضویت همچنان در سمت سرور
+                اعمال می‌شود.
+              </p>
+              {appLink && (
+                <a href={appLink} className="block text-xs text-primary hover:underline" dir="ltr">
+                  باز کردن در اپلیکیشن اندروید (securetalk://)
+                </a>
+              )}
+            </CardContent>
+          </>
+        )}
+      </Card>
     </div>
   );
 }

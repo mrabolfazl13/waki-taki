@@ -4,7 +4,7 @@ export function Skeleton({ className }: { className?: string }) {
   return <div className={`animate-pulse rounded-md bg-muted ${className ?? ""}`} aria-hidden="true" />;
 }
 
-export function LoadingState({ label = "Loading…" }: { label?: string }) {
+export function LoadingState({ label = "در حال بارگذاری…" }: { label?: string }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 py-12" role="status" aria-live="polite">
       <Skeleton className="h-4 w-48" />
@@ -24,7 +24,7 @@ export function EmptyState({ title, description }: { title: string; description?
 }
 
 /** Server could not provide data (error / 404 / schema mismatch). Distinct from "0 rows". */
-export function UnavailableState({ title = "Data unavailable", reason }: { title?: string; reason?: string }) {
+export function UnavailableState({ title = "داده در دسترس نیست", reason }: { title?: string; reason?: string }) {
   return (
     <div
       className="flex flex-col items-center justify-center gap-1 rounded-lg border border-warning/40 bg-warning/5 py-12 text-center"
@@ -37,7 +37,7 @@ export function UnavailableState({ title = "Data unavailable", reason }: { title
       </svg>
       <p className="font-medium text-warning">{title}</p>
       <p className="max-w-md text-sm text-muted-foreground">
-        {reason ?? "The server did not return usable data for this view. Values are intentionally not shown rather than displaying misleading zeros."}
+        {reason ?? "سرور برای این نما دادهٔ قابل استفاده‌ای برنگرداند؛ به‌جای نمایش صفر گمراه‌کننده، مقداری نمایش داده نمی‌شود."}
       </p>
     </div>
   );
@@ -46,11 +46,11 @@ export function UnavailableState({ title = "Data unavailable", reason }: { title
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 py-10 text-center" role="alert">
-      <p className="font-medium text-destructive">Something went wrong</p>
-      <p className="max-w-md text-sm text-muted-foreground">{message}</p>
+      <p className="font-medium text-destructive">خطایی رخ داد</p>
+      <p className="max-w-md text-sm text-muted-foreground" dir="auto">{message}</p>
       {onRetry && (
         <Button variant="outline" size="sm" onClick={onRetry}>
-          Retry
+          تلاش دوباره
         </Button>
       )}
     </div>

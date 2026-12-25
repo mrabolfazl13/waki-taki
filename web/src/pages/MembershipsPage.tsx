@@ -1,6 +1,8 @@
 import GenericListPage, { TruncatedId, UnknownBadge } from "./GenericListPage";
 import { membershipSchema, type Membership } from "../lib/schemas";
 import { Badge } from "../components/ui/badge";
+import { roleFa } from "../lib/labels";
+import { formatDate } from "../lib/utils";
 
 export default function MembershipsPage() {
   return (
@@ -15,8 +17,8 @@ export default function MembershipsPage() {
         { header: "شناسه کانال", cell: (m) => <TruncatedId id={m.channel_id} /> },
         { header: "کاربر", cell: (m) => m.user_display_name ?? <TruncatedId id={m.user_id} /> },
         { header: "شناسه کاربر", cell: (m) => <TruncatedId id={m.user_id} /> },
-        { header: "نقش", cell: (m) => (m.role ? <Badge variant="secondary">{m.role}</Badge> : <UnknownBadge />) },
-        { header: "تاریخ عضویت", cell: (m) => (m.joined_at ? new Date(m.joined_at).toLocaleDateString("fa-IR") : "—") },
+        { header: "نقش", cell: (m) => (m.role ? <Badge variant="secondary">{roleFa(m.role)}</Badge> : <UnknownBadge />) },
+        { header: "تاریخ عضویت", cell: (m) => formatDate(m.joined_at) },
       ]}
     />
   );

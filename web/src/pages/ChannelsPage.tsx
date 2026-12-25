@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../co
 import { Input } from "../components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
+import { formatDate } from "../lib/utils";
 
 export default function ChannelsPage() {
   const channels = useChannels();
@@ -13,6 +14,7 @@ export default function ChannelsPage() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -24,7 +26,9 @@ export default function ChannelsPage() {
     setActionError(null);
     try {
       await del.mutateAsync(id);
+      setConfirmId(null);
     } catch {
+      setConfirmId(null);
       setActionError(`حذف کانال «${name}» انجام نشد.`);
       queryClient.invalidateQueries({ queryKey: ["admin", "channels"] });
     }
@@ -76,6 +80,7 @@ export default function ChannelsPage() {
                   <TableHead>نام</TableHead>
                   <TableHead>شناسه</TableHead>
                   <TableHead>اعضا</TableHead>
+                  <TableHead>دورهٔ رمزنگاری (Epoch)</TableHead>
                   <TableHead>تاریخ ساخت</TableHead>
                   <TableHead>
                     <span className="sr-only">عملیات</span>
@@ -98,19 +103,39 @@ export default function ChannelsPage() {
                         </span>
                       )}
                     </TableCell>
+                    <TableCell className="tabular-nums">
+                      {c.epoch !== undefined ? c.epoch.toLocaleString("fa-IR") : "—"}
+                    </TableCell>
                     <TableCell className="text-muted-foreground">
-                      {c.created_at ? new Date(c.created_at).toLocaleDateString("fa-IR") : "—"}
+                      {formatDate(c.created_at)}
                     </TableCell>
                     <TableCell className="text-end">
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        disabled={del.isPending}
-                        onClick={() => handleDelete(c.id, c.name)}
-                        aria-label={`حذف کانال ${c.name}`}
-                      >
-                        حذف
-                      </Button>
+                      {confirmId === c.id ? (
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          <span className="text-xs text-muted-foreground">حذف «{c.name}»؟</span>
+                          <Button
+                            size="sm"
+                            variant="destructive"
+                            disabled={del.isPending}
+                            onClick={() => void handleDelete(c.id, c.name)}
+                          >
+                            تأیید حذف
+                          </Button>
+                          <Button size="sm" variant="ghost" disabled={del.isPending} onClick={() => setConfirmId(null)}>
+                            انصراف
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={del.isPending}
+                          onClick={() => setConfirmId(c.id)}
+                          aria-label={`حذف کانال ${c.name}`}
+                        >
+                          حذف
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}

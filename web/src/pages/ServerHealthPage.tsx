@@ -3,6 +3,7 @@ import { z } from "zod";
 import { apiPublic } from "../lib/api";
 import { useAdminHealth } from "../lib/queries";
 import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { EmptyState, ErrorState, LoadingState, UnavailableState } from "../components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
@@ -11,10 +12,18 @@ const livenessSchema = z.object({
   status: z.string().optional(),
 }).passthrough();
 
-function renderValue(v: string | number | boolean | null): React.ReactNode {
-  if (v === null) return <span className="text-xs text-warning">null</span>;
-  if (typeof v === "boolean") return <Badge variant={v ? "success" : "secondary"}>{String(v)}</Badge>;
-  return <span className="tabular-nums">{String(v)}</span>;
+function renderValue(key: string, v: string | number | boolean | null): React.ReactNode {
+  if (v === null) return <span className="text-xs text-warning">بدون مقدار</span>;
+  if (typeof v === "boolean") {
+    return (
+      <Badge variant={v ? "success" : "destructive"}>
+        {key === "redis" ? (v ? "متصل" : "قطع") : v ? "بله" : "خیر"}
+      </Badge>
+    );
+  }
+  if (key === "status" && v === "ok") return <Badge variant="success">سالم</Badge>;
+  if (typeof v === "number") return <span className="tabular-nums">{v.toLocaleString("fa-IR")}</span>;
+  return <span dir="auto">{String(v)}</span>;
 }
 
 export default function ServerHealthPage() {
@@ -29,17 +38,31 @@ export default function ServerHealthPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">سلامت سرور</h1>
-        <p className="text-sm text-muted-foreground">
-          Liveness (GET /health) and admin-gated health detail (GET /admin/health), refreshed every 15&nbsp;s.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">سلامت سرور</h1>
+          <p className="text-sm text-muted-foreground">
+            بررسی زنده بودن سرویس (GET /health) و جزئیات مدیریتی (GET /admin/health) که هر ۱۵ ثانیه تازه می‌شوند.
+            برای شمارنده‌های WebSocket و اجاره‌های کف به صفحهٔ «زیرساخت لحظه‌ای» بروید.
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            void liveness.refetch();
+            void adminHealth.refetch();
+          }}
+          disabled={liveness.isFetching || adminHealth.isFetching}
+        >
+          {liveness.isFetching || adminHealth.isFetching ? "در حال تازه‌سازی…" : "تازه‌سازی"}
+        </Button>
       </div>
 
-      <Card>
+      <Card className="rounded-2xl">
         <CardHeader>
-          <CardTitle>پروس زنده‌بودن عمومی</CardTitle>
-          <CardDescription>GET /health — intentionally carries no detail</CardDescription>
+          <CardTitle>بررسی زنده بودن سرویس</CardTitle>
+          <CardDescription>GET /health — عمداً هیچ جزئیاتی برنمی‌گرداند.</CardDescription>
         </CardHeader>
         <CardContent>
           {liveness.isPending ? (
@@ -48,17 +71,21 @@ export default function ServerHealthPage() {
             <ErrorState message={liveness.error.message} onRetry={() => liveness.refetch()} />
           ) : (
             <div className="flex items-center gap-3">
-              <Badge variant="success">Reachable</Badge>
-              {typeof liveness.data.status === "string" && <span className="text-sm text-muted-foreground">status: {liveness.data.status}</span>}
+              <Badge variant="success">در دسترس</Badge>
+              {typeof liveness.data.status === "string" && (
+                <span className="text-sm text-muted-foreground">
+                  وضعیت سرور: {liveness.data.status === "ok" ? "سالم" : liveness.data.status}
+                </span>
+              )}
             </div>
           )}
         </CardContent>
       </Card>
 
-      <Card>
+      <Card className="rounded-2xl">
         <CardHeader>
           <CardTitle>جزئیات سلامت (مدیر)</CardTitle>
-          <CardDescription>GET /admin/health — همه سنجه‌های گزارش‌شده از سرور</CardDescription>
+          <CardDescription>GET /admin/health — فقط سنجه‌های واقعی گزارش‌شده توسط سرور.</CardDescription>
         </CardHeader>
         <CardContent>
           {adminHealth.isPending ? (
@@ -66,7 +93,7 @@ export default function ServerHealthPage() {
           ) : adminHealth.isError ? (
             <ErrorState message={adminHealth.error.message} onRetry={() => adminHealth.refetch()} />
           ) : entries.length === 0 ? (
-            <EmptyState title="No metrics reported" description="The health endpoint returned an empty metric set." />
+            <EmptyState title="سنجه‌ای گزارش نشده" description="نقطهٔ پایانی سلامت مجموعهٔ سنجه‌های خالی برگرداند." />
           ) : (
             <Table>
               <TableHeader>
@@ -78,8 +105,8 @@ export default function ServerHealthPage() {
               <TableBody>
                 {entries.map(([key, value]) => (
                   <TableRow key={key}>
-                    <TableCell className="font-mono text-xs">{key}</TableCell>
-                    <TableCell>{renderValue(value)}</TableCell>
+                    <TableCell className="font-mono text-xs" dir="ltr">{key}</TableCell>
+                    <TableCell>{renderValue(key, value)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -89,7 +116,7 @@ export default function ServerHealthPage() {
       </Card>
 
       {adminHealth.isSuccess && entries.length === 0 && (
-        <UnavailableState title="No metrics available" reason="GET /admin/health returned an empty object." />
+        <UnavailableState title="سنجه‌ای در دسترس نیست" reason="پاسخ GET /admin/health یک شیء خالی بود." />
       )}
     </div>
   );

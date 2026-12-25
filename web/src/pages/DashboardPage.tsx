@@ -1,9 +1,11 @@
 import { Link } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { useAdminHealth, useChannels, useSecurityEvents, useUsers } from "../lib/queries";
+import { useAdminRealtime, useChannels, useSecurityEvents, useUsers } from "../lib/queries";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../components/ui/card";
 import { LoadingState, UnavailableState } from "../components/ui/states";
 import { SeverityBadge } from "../components/ui/badge";
+import { securityEventLabel, severityFa } from "../lib/labels";
+import { formatDateTime, formatNumber } from "../lib/utils";
 
 function StatCard({
   title,
@@ -39,7 +41,7 @@ function StatCard({
           <span className="text-sm text-warning">در دسترس نیست</span>
         ) : (
           <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-bold tabular-nums">{value?.toLocaleString("fa-IR")}</span>
+            <span className="text-3xl font-bold tabular-nums">{value === null ? "—" : formatNumber(value)}</span>
             {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
           </div>
         )}
@@ -49,28 +51,21 @@ function StatCard({
 }
 
 const SEVERITY_ORDER = ["critical", "high", "medium", "low", "info"] as const;
-const SEVERITY_FA: Record<string, string> = {
-  critical: "بحرانی",
-  high: "بالا",
-  medium: "متوسط",
-  low: "کم",
-  info: "اطلاع",
-};
 
 export default function DashboardPage() {
   const users = useUsers();
   const channels = useChannels();
   const events = useSecurityEvents();
-  const health = useAdminHealth();
+  const realtime = useAdminRealtime();
 
-  const anyLoading = users.isPending || channels.isPending || events.isPending || health.isPending;
+  const anyLoading = users.isPending || channels.isPending || events.isPending || realtime.isPending;
 
   if (anyLoading) return <LoadingState label="در حال بارگذاری داشبورد…" />;
 
   const usersUnavailable = users.isError;
   const channelsUnavailable = channels.isError;
   const eventsUnavailable = events.isError;
-  const healthUnavailable = health.isError;
+  const realtimeUnavailable = realtime.isError;
 
   const disabledUsers = users.data?.filter((u) => u.disabled).length ?? null;
   const adminUsers = users.data?.filter((u) => u.role === "admin").length ?? null;
@@ -81,15 +76,13 @@ export default function DashboardPage() {
     severityCounts.set(s, (severityCounts.get(s) ?? 0) + 1);
   }
   const chartData = SEVERITY_ORDER.map((sev) => ({
-    severity: SEVERITY_FA[sev] ?? sev,
+    severity: severityFa(sev),
     count: severityCounts.get(sev) ?? 0,
   }));
   const hasChartData = events.data != null;
 
-  // Realtime metrics only if the backend actually exposes them in /admin/health.
-  const healthEntries = health.data ? Object.entries(health.data) : [];
-  const wsEntries = healthEntries.filter(([k]) => /ws|websocket|socket|connection/i.test(k));
-  const wsValue = wsEntries.length === 1 && typeof wsEntries[0]?.[1] === "number" ? (wsEntries[0][1] as number) : null;
+  const wsConnections = realtime.data?.ws_connections ?? null;
+  const activeFloors = realtime.data?.active_floor_count ?? null;
 
   return (
     <div className="space-y-6">
@@ -110,7 +103,7 @@ export default function DashboardPage() {
           <CardHeader>
             <CardTitle>رویدادهای امنیتی بر اساس شدت</CardTitle>
             <CardDescription>
-              {hasChartData ? `${(events.data?.length ?? 0).toLocaleString("fa-IR")} رویداد گزارش‌شده` : "داده منبع در دسترس نیست"}
+              {hasChartData ? `${formatNumber(events.data?.length ?? 0)} رویداد گزارش‌شده` : "داده منبع در دسترس نیست"}
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -142,25 +135,34 @@ export default function DashboardPage() {
         <Card className="rounded-2xl">
           <CardHeader>
             <CardTitle>اتصال‌های لحظه‌ای</CardTitle>
-            <CardDescription>سنجه‌های WebSocket از GET /admin/health</CardDescription>
+            <CardDescription>وضعیت زنده از GET /admin/realtime (این نمونهٔ سرور)</CardDescription>
           </CardHeader>
           <CardContent>
-            {healthUnavailable ? (
-              <UnavailableState title="داده سلامت در دسترس نیست" reason="GET /admin/health داده قابل استفاده برنگرداند." />
-            ) : wsValue !== null ? (
-              <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-bold tabular-nums">{wsValue.toLocaleString("fa-IR")}</span>
-                <span className="text-sm text-muted-foreground">{wsEntries[0]?.[0]}</span>
-              </div>
+            {realtimeUnavailable ? (
+              <UnavailableState title="وضعیت لحظه‌ای در دسترس نیست" reason="GET /admin/realtime داده قابل استفاده برنگرداند." />
             ) : (
-              <UnavailableState
-                title="سنجه لحظه‌ای در دسترس نیست"
-                reason="نقطه پایانی سلامت، سنجه اتصال WebSocket گزارش نکرده است."
-              />
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <p className="text-xs text-muted-foreground">اتصال‌های WebSocket</p>
+                  {wsConnections === null ? (
+                    <p className="text-sm text-warning">در دسترس نیست</p>
+                  ) : (
+                    <p className="text-3xl font-bold tabular-nums">{formatNumber(wsConnections)}</p>
+                  )}
+                </div>
+                <div>
+                  <p className="text-xs text-muted-foreground">کف‌های فعال</p>
+                  {activeFloors === null ? (
+                    <p className="text-sm text-warning">در دسترس نیست</p>
+                  ) : (
+                    <p className="text-3xl font-bold tabular-nums">{formatNumber(activeFloors)}</p>
+                  )}
+                </div>
+              </div>
             )}
             <div className="mt-3 text-sm">
               <Link to="/realtime" className="text-primary hover:underline">
-                زیرساخت لحظه‌ای →
+                زیرساخت لحظه‌ای و اجاره‌های کف →
               </Link>
             </div>
           </CardContent>
@@ -180,9 +182,14 @@ export default function DashboardPage() {
             <ul className="divide-y divide-border">
               {events.data?.slice(0, 5).map((e) => (
                 <li key={e.id} className="flex items-center justify-between gap-3 py-2.5">
-                  <span className="min-w-0 truncate text-sm">{e.type}</span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm">{securityEventLabel(e.type)}</span>
+                    <span className="block font-mono text-[11px] text-muted-foreground" dir="ltr">
+                      {e.type}
+                    </span>
+                  </span>
                   <span className="flex items-center gap-3 whitespace-nowrap text-xs text-muted-foreground">
-                    {e.created_at && <span>{new Date(e.created_at).toLocaleString("fa-IR")}</span>}
+                    {e.created_at && <span>{formatDateTime(e.created_at)}</span>}
                     <SeverityBadge severity={e.severity} />
                   </span>
                 </li>
