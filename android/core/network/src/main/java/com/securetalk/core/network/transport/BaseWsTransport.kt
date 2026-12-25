@@ -79,6 +79,12 @@ abstract class BaseWsTransport(
     protected open fun onOpenHook() = Unit
     protected open fun maxReconnectAttempts(): Int = Int.MAX_VALUE
 
+    /** Max wait for the WS handshake; local LAN links override this with a shorter budget. */
+    protected open val handshakeTimeoutMs: Long get() = HANDSHAKE_TIMEOUT_MS
+
+    /** Upper bound on exponential reconnect backoff. */
+    protected open val maxReconnectDelayMs: Long get() = 30_000L
+
     /**
      * Called when the server rejects the handshake token (close 4401).
      * Return true when a fresh token was obtained and the socket may be retried.
@@ -99,7 +105,7 @@ abstract class BaseWsTransport(
                 // Someone else (reconnect loop or another caller) is mid-handshake.
                 val pending = openSignal.get()
                     ?: return@withLock Result.failure(IllegalStateException("Connecting"))
-                val opened = withTimeoutOrNull(HANDSHAKE_TIMEOUT_MS) { pending.await() } ?: false
+                val opened = withTimeoutOrNull(handshakeTimeoutMs) { pending.await() } ?: false
                 return@withLock if (opened) {
                     Result.success(Unit)
                 } else {
@@ -135,7 +141,7 @@ abstract class BaseWsTransport(
         }
         webSocket = socket
 
-        val opened = withTimeoutOrNull(HANDSHAKE_TIMEOUT_MS) { signal.await() } ?: false
+        val opened = withTimeoutOrNull(handshakeTimeoutMs) { signal.await() } ?: false
         if (opened) return Result.success(Unit)
 
         // Handshake failed or timed out: drop the half-open socket and retry.
@@ -339,7 +345,7 @@ abstract class BaseWsTransport(
                     return@launch
                 }
                 // exponential backoff, capped at 30 s
-                delay(minOf(500L * (1L shl minOf(attempt, 6)), 30_000L))
+                delay(minOf(500L * (1L shl minOf(attempt, 6)), maxReconnectDelayMs))
                 if (userInitiatedClose.get() || authBlocked) return@launch
                 if (openSocket().isSuccess) return@launch
             }

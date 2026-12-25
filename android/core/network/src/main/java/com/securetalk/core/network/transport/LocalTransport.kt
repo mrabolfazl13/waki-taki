@@ -34,6 +34,12 @@ class LocalTransport(
         port = newPort
     }
 
+    // A LAN peer answers in milliseconds. Waiting 12 s + 30 s backoff per failed
+    // attempt to a stale hotspot IP kept PTT stuck on "Transport unavailable" for
+    // 2 minutes in field logs — fail fast and retry quickly on a local network.
+    override val handshakeTimeoutMs: Long get() = 4_000L
+    override val maxReconnectDelayMs: Long get() = 3_000L
+
     /** Shown to the host operator in the pending-join list. */
     fun setDisplayName(name: String) {
         displayName = name.trim().ifBlank { "مهمان" }

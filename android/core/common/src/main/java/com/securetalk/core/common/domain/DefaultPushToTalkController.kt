@@ -7,7 +7,10 @@ import com.securetalk.core.common.model.FloorState
 import com.securetalk.core.common.protocol.WsCommand
 import com.securetalk.core.common.protocol.WsEvent
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -87,6 +90,7 @@ class DefaultPushToTalkController(
     private var activeChannelId: ChannelId? = null
     private var captureJob: Job? = null
     private var leaseJob: Job? = null
+    private var queueJob: Job? = null
     private var pressGeneration = 0L
 
     override fun setActiveChannel(channelId: ChannelId?) {
@@ -114,25 +118,37 @@ class DefaultPushToTalkController(
         val generation = pressGeneration
         _floorState.value = FloorState.Requesting(channelId, System.currentTimeMillis())
 
-        val sendOk = sendFloorRequestOrRecover(channelId)
-        DiagLog.i(TAG, "press: floor.request sent=$sendOk (gen=$generation)")
-        if (!sendOk) {
-            _floorState.value = FloorState.Denied(channelId, "Transport unavailable")
-            return Result.failure(IllegalStateException("Transport unavailable"))
-        }
-
-        // §4: request timeout 3 s -> treat as denial.
-        val outcome = withTimeoutOrNull(requestTimeoutMs) {
-            transport.events.first { event ->
-                when (event) {
-                    // Never start transmitting for someone else's grant.
-            is WsEvent.FloorGranted -> event.channelId == channelId && event.holder == ownDeviceId
-                    is WsEvent.FloorDenied -> event.channelId == channelId
-                    else -> false
+        // Subscribe to the response BEFORE sending floor.request: on a loopback
+        // host (or Wi-Fi hotspot) the relay answers in a few ms, and with a
+        // replay=0 SharedFlow a reply arriving between send() and first() is lost
+        // -> a bogus 3 s "Request timeout" even though the server granted the floor.
+        val (sentOk, outcome) = coroutineScope {
+            val waiter = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeoutOrNull(requestTimeoutMs) {
+                    transport.events.first { event ->
+                        when (event) {
+                            is WsEvent.FloorGranted ->
+                                event.channelId == channelId && event.holder == ownDeviceId
+                            is WsEvent.FloorDenied -> event.channelId == channelId
+                            else -> false
+                        }
+                    }
                 }
+            }
+            val sendOk = sendFloorRequestOrRecover(channelId)
+            DiagLog.i(TAG, "press: floor.request sent=$sendOk (gen=$generation)")
+            if (!sendOk) {
+                waiter.cancel()
+                false to null
+            } else {
+                true to waiter.await()
             }
         }
 
+        if (!sentOk) {
+            _floorState.value = FloorState.Denied(channelId, "Transport unavailable")
+            return Result.failure(IllegalStateException("Transport unavailable"))
+        }
         if (controllerScope.coroutineContext.isActive.not()) return Result.failure(IllegalStateException("Cancelled"))
 
         return when (outcome) {
@@ -149,13 +165,20 @@ class DefaultPushToTalkController(
                 }
             }
             is WsEvent.FloorDenied -> {
-                DiagLog.w(TAG, "press: floor.denied reason=${outcome.reason} queue=${outcome.queuePosition}")
-                _floorState.value = if (outcome.queuePosition != null) {
-                    FloorState.Queued(channelId, outcome.queuePosition)
+                DiagLog.i(TAG, "press: floor.denied reason=${outcome.reason} queue=${outcome.queuePosition}")
+                if (outcome.queuePosition != null) {
+                    // Queued is a normal PTT state ("someone else is talking, you are
+                    // next"), not an error. Keep FloorState.Queued, return success so
+                    // the UI does not paint a red error, and start transmitting as
+                    // soon as the server grants us the floor (unless the user already
+                    // let go of the PTT button or switched channel).
+                    _floorState.value = FloorState.Queued(channelId, outcome.queuePosition)
+                    watchQueueForGrant(channelId, generation)
+                    Result.success(Unit)
                 } else {
-                    FloorState.Denied(channelId, outcome.reason)
+                    _floorState.value = FloorState.Denied(channelId, outcome.reason)
+                    Result.failure(FloorDeniedException(outcome.reason, outcome.queuePosition))
                 }
-                Result.failure(FloorDeniedException(outcome.reason, outcome.queuePosition))
             }
             null -> {
                 DiagLog.w(TAG, "press: floor request TIMEOUT (${requestTimeoutMs}ms)")
@@ -243,6 +266,30 @@ class DefaultPushToTalkController(
         }
     }
 
+    private fun watchQueueForGrant(channelId: ChannelId, generation: Long) {
+        queueJob?.cancel()
+        queueJob = controllerScope.launch {
+            val granted = withTimeoutOrNull(QUEUE_GRANT_TIMEOUT_MS) {
+                transport.events.first { event ->
+                    event is WsEvent.FloorGranted && event.channelId == channelId && event.holder == ownDeviceId
+                }
+            } as? WsEvent.FloorGranted
+            if (granted == null) {
+                if (pressGeneration == generation && _floorState.value is FloorState.Queued) {
+                    DiagLog.w(TAG, "queue: grant timeout after ${QUEUE_GRANT_TIMEOUT_MS}ms -> Idle")
+                    _floorState.value = FloorState.Idle
+                }
+                return@launch
+            }
+            if (pressGeneration != generation || activeChannelId != channelId || _floorState.value !is FloorState.Queued) {
+                DiagLog.i(TAG, "queue: grant arrived but user already released -> ignoring (gen=$generation)")
+                return@launch
+            }
+            DiagLog.i(TAG, "queue: our turn arrived -> startTransmitting")
+            startTransmitting(channelId, granted.leaseExpiresMs)
+        }
+    }
+
     private suspend fun captureResult(): Result<Unit> = audioEngine.startCapture()
 
     private fun scheduleLeaseExpiry(channelId: ChannelId, leaseExpiresMs: Long) {
@@ -265,6 +312,8 @@ class DefaultPushToTalkController(
         pressGeneration++
         captureJob?.cancel()
         captureJob = null
+        queueJob?.cancel()
+        queueJob = null
         leaseJob?.cancel()
         leaseJob = null
         audioEngine.stopCapture()
@@ -276,6 +325,7 @@ class DefaultPushToTalkController(
     override fun cancel() {
         pressGeneration++
         captureJob?.cancel()
+        queueJob?.cancel()
         leaseJob?.cancel()
         controllerScope.cancel()
         eventScope.cancel()
@@ -285,6 +335,7 @@ class DefaultPushToTalkController(
 
     private companion object {
         const val TAG = "PTT"
+        const val QUEUE_GRANT_TIMEOUT_MS = 30_000L
     }
 }
 

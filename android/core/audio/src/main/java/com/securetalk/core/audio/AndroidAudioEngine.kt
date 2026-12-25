@@ -11,6 +11,7 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import com.securetalk.core.audio.codec.AudioCodec
+import com.securetalk.core.audio.codec.ImaAdpcmCodec
 import com.securetalk.core.audio.codec.MediaCodecCodec
 import com.securetalk.core.audio.jitter.JitterBuffer
 import com.securetalk.core.common.diag.DiagLog
@@ -54,7 +55,7 @@ class AndroidAudioEngine(
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val router = AudioRouter(audioManager)
 
-    private val frameSamples = MediaCodecCodec.FRAME_SAMPLES
+    private val frameSamples = ImaAdpcmCodec.FRAME_SAMPLES
 
     private val _captureFrames = MutableSharedFlow<EncodedFrame>(
         replay = 0, extraBufferCapacity = 64,
@@ -264,42 +265,33 @@ class AndroidAudioEngine(
             }
             return null
         }
-        val first = runCatching { codec.encode(samples) }.getOrNull()
-        if (first != null && first.isNotEmpty()) {
-            encodeFailures.set(0)
-            return first
+        val encoded = runCatching { codec.encode(samples) }
+            .onFailure { e -> DiagLog.e(TAG, "encode FAILED", e) }
+            .getOrNull()
+        if (encoded == null || encoded.isEmpty()) {
+            encodeFailures.incrementAndGet()
+            return null
         }
-        if (DiagLog.shouldLog("enc_empty", first = 3, every = 50)) {
-            DiagLog.w(TAG, "encode: empty output (failures=${encodeFailures.get()})")
-        }
-        if (encodeFailures.incrementAndGet() < ENCODE_FAILURES_BEFORE_REBUILD) return null
-
         encodeFailures.set(0)
-        DiagLog.w(TAG, "encode: rebuilding capture codec after repeated empty output")
-        val rebuilt = rebuildCaptureCodec() ?: return null
-        val retry = runCatching { rebuilt.encode(samples) }.getOrNull()
-        return retry?.takeIf { it.isNotEmpty() }
+        return encoded
     }
 
     private fun ensureCaptureCodec(): AudioCodec? = synchronized(codecLock) {
         captureCodec ?: runCatching {
-            MediaCodecCodec.create().also { it.startEncoder() }
+            ImaAdpcmCodec().also {
+                it.startEncoder()
+                DiagLog.i(TAG, "capture codec ready: ${it.name}")
+            }
         }.getOrNull()?.also { captureCodec = it }
     }
 
     private fun ensurePlaybackCodec(): AudioCodec? = synchronized(codecLock) {
         playbackCodec ?: runCatching {
-            MediaCodecCodec.create().also { it.startDecoder() }
+            ImaAdpcmCodec().also {
+                it.startDecoder()
+                DiagLog.i(TAG, "playback codec ready: ${it.name}")
+            }
         }.getOrNull()?.also { playbackCodec = it }
-    }
-
-    /** Drops the current encoder and builds a fresh one; null when the device cannot. */
-    private fun rebuildCaptureCodec(): AudioCodec? = synchronized(codecLock) {
-        runCatching { captureCodec?.release() }
-        captureCodec = null
-        runCatching { MediaCodecCodec.create().also { it.startEncoder() } }
-            .getOrNull()
-            ?.also { captureCodec = it }
     }
 
     override suspend fun stopCapture() {
@@ -394,10 +386,10 @@ class AndroidAudioEngine(
             if (written < 0 && DiagLog.shouldLog("play_write_err", first = 3, every = 50)) {
                 DiagLog.w(TAG, "playback: AudioTrack.write returned $written")
             }
-
-            // Sound that is not playing at real time either underruns or builds latency.
-            // Wait for one frame duration so playback consumes exactly one frame.
-            kotlinx.coroutines.delay(FRAME_MS.toLong())
+            // AudioTrack.write(WRITE_BLOCKING) already blocks at the exact real-time
+            // consumption rate of the audio hardware. Adding delay(20) on top of it
+            // previously slowed playback to half speed and overflowed the jitter
+            // buffer, which then dropped frames as fast as they arrived.
         }
         DiagLog.i(TAG, "playbackLoop ended channel=${channelId.value} decoded=$packetsDecoded underflows=$underflows")
     }
@@ -418,28 +410,18 @@ class AndroidAudioEngine(
             }
             return null
         }
-        val first = runCatching { codec.decode(encoded) }.getOrNull()
-        if (first != null && first.isNotEmpty()) {
-            decodeFailures.set(0)
-            return first
-        }
-        if (DiagLog.shouldLog("dec_empty", first = 3, every = 50)) {
-            DiagLog.w(TAG, "decode: empty output for ${encoded.size}-byte packet (failures=${decodeFailures.get()})")
-        }
-        if (decodeFailures.incrementAndGet() < DECODE_FAILURES_BEFORE_REBUILD) return null
-
-        decodeFailures.set(0)
-        DiagLog.w(TAG, "decode: rebuilding playback codec after repeated empty output")
-        val rebuilt = rebuildPlaybackCodec() ?: return null
-        return runCatching { rebuilt.decode(encoded) }.getOrNull()?.takeIf { it.isNotEmpty() }
-    }
-
-    private fun rebuildPlaybackCodec(): AudioCodec? = synchronized(codecLock) {
-        runCatching { playbackCodec?.release() }
-        playbackCodec = null
-        runCatching { MediaCodecCodec.create().also { it.startDecoder() } }
+        val decoded = runCatching { codec.decode(encoded) }
+            .onFailure { e -> DiagLog.e(TAG, "decode FAILED", e) }
             .getOrNull()
-            ?.also { playbackCodec = it }
+        if (decoded == null || decoded.isEmpty()) {
+            val fails = decodeFailures.incrementAndGet()
+            if (DiagLog.shouldLog("dec_empty", first = 3, every = 50)) {
+                DiagLog.w(TAG, "decode: rejected packet bytes=${encoded.size} (count=$fails)")
+            }
+            return null
+        }
+        decodeFailures.set(0)
+        return decoded
     }
 
     override suspend fun stopPlayback() {

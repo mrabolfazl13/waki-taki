@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -70,6 +71,58 @@ class PushToTalkRecoveryTest {
         assertTrue(result.isFailure)
         assertEquals("Transport unavailable", result.exceptionOrNull()?.message)
         assertTrue(controller.floorState.value is FloorState.Denied)
+    }
+
+    @Test
+    fun press_queued_then_granted_starts_transmitting_without_error() = runTest {
+        val transport = QueueFakeTransport(channel, own)
+        val controller = DefaultPushToTalkController(
+            transport = transport,
+            audioEngine = FakeAudioEngine(),
+            groupKeyManager = FakeGroupKeys(),
+            ownDeviceId = own,
+            scope = this,
+        )
+        controller.setActiveChannel(channel)
+
+        val result = controller.press()
+
+        assertTrue("being queued is not an error", result.isSuccess)
+        assertTrue(controller.floorState.value is FloorState.Queued)
+        assertTrue("must not transmit until our turn", !controller.transmitting.value)
+
+        transport.emitGrant()
+        runCurrent()
+
+        assertTrue("queued speaker starts when granted", controller.transmitting.value)
+        assertTrue(controller.floorState.value is FloorState.Speaking)
+        controller.release()
+        assertTrue(!controller.transmitting.value)
+    }
+
+    private class QueueFakeTransport(
+        private val channel: ChannelId,
+        private val own: DeviceId,
+    ) : CommunicationTransport {
+        private val flow = MutableSharedFlow<WsEvent>(replay = 8, extraBufferCapacity = 32)
+        override val events: SharedFlow<WsEvent> = flow.asSharedFlow()
+        override val state: StateFlow<TransportState> = MutableStateFlow(TransportState.CONNECTED)
+
+        suspend fun emitGrant() = flow.emit(WsEvent.FloorGranted(channel, own, System.currentTimeMillis() + 60_000))
+
+        override suspend fun connect(): Result<Unit> = Result.success(Unit)
+        override suspend fun disconnect() = Unit
+
+        override suspend fun send(command: WsCommand): Result<Unit> {
+            if (command is WsCommand.FloorRequest) {
+                flow.emit(WsEvent.FloorDenied(channel, "queued", null, 1))
+            }
+            return Result.success(Unit)
+        }
+
+        override suspend fun sendMedia(packet: MediaPacket) = Unit
+        override suspend fun sendKeyEnvelope(envelope: KeyEnvelope): Result<Unit> = Result.success(Unit)
+        override suspend fun setActiveChannel(channelId: ChannelId?) = Unit
     }
 
     private class FakeTransport(

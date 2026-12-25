@@ -162,14 +162,32 @@ class LocalHostServerRelayTest {
         )
         publisher.send(WsProtocol.encode(WsCommand.BundlePublish(DeviceId(GUEST_A), bundle)))
 
-        requester.send(WsProtocol.encode(WsCommand.BundleRequest("req-1", DeviceId(GUEST_A))))
-        val offerText = requester.awaitText(4_000) { it.contains("\"keys.bundle.offer\"") }
-        assertNotNull("no bundle offer returned", offerText)
-        val offer = WsProtocol.decode(offerText!!)
-        assertTrue("decoded to $offer instead of BundleOffer", offer is WsEvent.BundleOffer)
-        offer as WsEvent.BundleOffer
-        assertEquals("req-1", offer.requestId)
-        assertTrue("bundle marked missing", offer.found)
+        // BundlePublish (on publisher's socket) and BundleRequest (on requester's
+        // socket) are processed concurrently by the server; without an ack for the
+        // publish, a request that lands first legitimately gets found=false.
+        // Retry briefly until the publish is visible, using fresh request ids.
+        var offer: WsEvent.BundleOffer? = null
+        val publishDeadline = System.currentTimeMillis() + 4_000
+        var attempt = 0
+        while (System.currentTimeMillis() < publishDeadline) {
+            attempt++
+            val reqId = "req-1-$attempt"
+            requester.send(WsProtocol.encode(WsCommand.BundleRequest(reqId, DeviceId(GUEST_A))))
+            val text = requester.awaitText(2_000) {
+                it.contains("\"keys.bundle.offer\"") && it.contains(reqId)
+            }
+            if (text != null) {
+                val decoded = WsProtocol.decode(text)
+                assertTrue("decoded to $decoded instead of BundleOffer", decoded is WsEvent.BundleOffer)
+                val candidate = decoded as WsEvent.BundleOffer
+                if (candidate.found) {
+                    offer = candidate
+                    break
+                }
+            }
+        }
+        assertNotNull("bundle never became visible after publish", offer)
+        offer!!
         val echoed = offer.bundle
         assertNotNull(echoed)
         // Fields must survive the relay byte-exact: a corrupted key breaks X3DH.

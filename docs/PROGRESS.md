@@ -606,3 +606,18 @@ of the audio pipeline (`docs/AUDIO_AUDIT.md`):
   consumed only after AEAD success; A-6 floor lease expiry + media-activity
   renewal on the local host.
 - Tests: unit suite green; debug + release + Hilt compile green.
+
+### T-6.A14 - Field-log round 2: IMA ADPCM codec + queue UX (v0.1.14)
+
+v0.1.13 field log proved key distribution, encryption, relay and decryption all
+work (media.rx=762, seq monotonic, built 1/1 envelopes) while MediaCodec Opus on
+the Xiaomi decoder produced 0 PCM samples (`packetsDecoded=0`) and rebuilt every
+~350 ms. Fixed in A-7..A-11 (`docs/AUDIO_AUDIT.md`):
+- Pure-Kotlin frame-independent `ImaAdpcmCodec` replaces MediaCodec in
+  `AndroidAudioEngine` (484 B / 20 ms packet, always 960 PCM samples out); decoder
+  rebuild loop removed; extra `delay(20)` after blocking AudioTrack write removed.
+- Floor queue (`queuePosition != null`) is no longer an error: returns success,
+  keeps `FloorState.Queued` and auto-starts TX on `FloorGranted` unless released;
+  floor request subscribes before sending (`CoroutineStart.UNDISPATCHED`).
+- LocalTransport handshake timeout 4 s (was 12 s) and reconnect backoff cap 3 s
+  (was 30 s). Unit tests: 47/47 green; debug + release + Hilt compile green.
