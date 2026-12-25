@@ -360,3 +360,88 @@ class TestDeviceRevocation:
             # Device is gone from the roster as well.
             r = ws.get("/api/v1/devices", headers=auth)
             assert r.json() == []
+
+class TestWSFrameRateLimits:
+    def test_join_frame_rate_limit_is_ten_per_ten_seconds_per_device(self, ws):
+        ctx = _join_channel(ws)
+        cid, odev = ctx["cid"], ctx["owner_dev"]
+        with ws.websocket_connect(f"/ws?token={ctx['owner']['access_token']}") as w:
+            for i in range(10):
+                w.send_json({"type": "join", "data": {"channel_id": cid, "device_id": odev}})
+                joined = _recv_until(w, {"joined"}, limit=200)
+                assert joined["type"] == "joined", f"join #{i + 1} should be allowed"
+            w.send_json({"type": "join", "data": {"channel_id": cid, "device_id": odev}})
+            m = _recv_until(w, {"error"}, limit=200)
+            assert m["data"]["code"] == "rate_limited"
+            assert m["data"]["scope"] == "join"
+
+            # Another device still has its own bucket.
+            mdev = ctx["member_dev"]
+            w2_token = ctx["member"]["access_token"]
+        with ws.websocket_connect(f"/ws?token={w2_token}") as w2:
+            w2.send_json({"type": "join", "data": {"channel_id": cid, "device_id": mdev}})
+            assert _recv_until(w2, {"joined"})["type"] == "joined"
+
+    def test_floor_request_rate_limit_is_ten_per_ten_seconds_per_device(self, ws):
+        ctx = _join_channel(ws)
+        cid, odev, mdev = ctx["cid"], ctx["owner_dev"], ctx["member_dev"]
+        with ws.websocket_connect(f"/ws?token={ctx['owner']['access_token']}") as w1, \
+             ws.websocket_connect(f"/ws?token={ctx['member']['access_token']}") as w2:
+            _join_two(w1, w2, ctx)
+            for i in range(10):
+                w1.send_json({"type": "floor.request", "data": {"channel_id": cid}})
+                m = _recv_until(w1, {"floor.granted", "floor.denied"}, limit=200)
+                assert m["type"] == "floor.granted", f"floor request #{i + 1}: {m}"
+                w1.send_json({"type": "floor.release", "data": {"channel_id": cid}})
+                _recv_until(w1, {"floor.released"}, limit=200)
+
+            w1.send_json({"type": "floor.request", "data": {"channel_id": cid}})
+            denied = _recv_until(w1, {"floor.granted", "floor.denied"}, limit=200)
+            assert denied["type"] == "floor.denied"
+            assert denied["data"]["reason"] == "rate_limited"
+
+            # Per-device bucket: w2 is unaffected (drain the floor.event
+            # broadcasts queued while w1 exercised its own bucket first).
+            w2.send_json({"type": "floor.request", "data": {"channel_id": cid}})
+            other = _recv_until(w2, {"floor.granted", "floor.denied"}, limit=200)
+            assert other["type"] == "floor.granted"
+
+
+class TestEpochChangeBetweenFrames:
+    def test_epoch_rotation_mid_stream_rejects_old_epoch_and_relays_new_epoch(self, ws):
+        ctx = _join_channel(ws)
+        cid, odev, mdev = ctx["cid"], ctx["owner_dev"], ctx["member_dev"]
+        rotator = {"Authorization": f"Bearer {ctx['owner']['access_token']}"}
+        with ws.websocket_connect(f"/ws?token={ctx['owner']['access_token']}") as w1, \
+             ws.websocket_connect(f"/ws?token={ctx['member']['access_token']}") as w2:
+            _join_two(w1, w2, ctx)
+            w1.send_json({"type": "floor.request", "data": {"channel_id": cid}})
+            assert _recv_until(w1, {"floor.granted", "floor.denied"})["type"] == "floor.granted"
+            while True:
+                m = w2.receive_json()
+                if m["type"] == "floor.event" and m["data"]["state"] == "speaking":
+                    break
+
+            # First frame at epoch 1 is valid and relayed.
+            w1.send_bytes(MEDIA_HEADER.pack(1, bytes.fromhex(odev), 1) + b"epoch1")
+            first = w2.receive_bytes()
+            assert first.endswith(b"epoch1")
+
+            # Channel epoch rotates to 2 between two frames on the same socket.
+            assert ws.post(f"/api/v1/channels/{cid}/epoch/rotate", headers=rotator).json()["epoch"] == 2
+            _recv_until(w2, {"channel.event"})
+            _recv_until(w1, {"channel.event"})
+
+            # Next frame still carries epoch 1 -> rejected, never relayed.
+            w1.send_bytes(MEDIA_HEADER.pack(1, bytes.fromhex(odev), 2) + b"stale-epoch1")
+            err = _recv_until(w1, {"error"})
+            assert err["data"]["code"] == "epoch_mismatch"
+            assert err["data"]["expected"] == 2
+            assert err["data"]["received"] == 1
+
+            # A frame carrying the new epoch is accepted and relayed.
+            w1.send_bytes(MEDIA_HEADER.pack(2, bytes.fromhex(odev), 3) + b"epoch2")
+            fresh = w2.receive_bytes()
+            epoch, sender, seq = MEDIA_HEADER.unpack_from(fresh, 0)
+            assert epoch == 2 and sender == bytes.fromhex(odev) and seq == 3
+            assert fresh.endswith(b"epoch2")

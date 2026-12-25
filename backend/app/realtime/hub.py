@@ -18,6 +18,7 @@ from fastapi import WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
 from ..core.config import get_settings
+from ..core.ratelimit import check_rate_limit
 from ..core.security import TokenError, decode_token
 from ..floor_control import service as floor
 from ..models import Channel, Device, Membership, User
@@ -190,6 +191,13 @@ class Hub:
             if not enabled:
                 await floor.clear_channel(self.redis, channel_id)
                 await self._broadcast_floor_state(channel_id)
+        if event.get("event") == "epoch_rotated":
+            # Keep the per-connection epoch cache in lockstep with the rotation
+            # so the very next media frame is checked against the new epoch.
+            new_epoch = event.get("epoch")
+            if new_epoch is not None:
+                for conn in list(self.channel_conns.get(channel_id, ())):
+                    conn.epoch = int(new_epoch)
         for conn in list(self.channel_conns.get(channel_id, ())):
             if revoked_device and conn.device_id == revoked_device:
                 await safe_send(conn.ws, {"type": "error", "data": {"code": "device_revoked"}})
@@ -399,11 +407,36 @@ class Hub:
             else:
                 await self._broadcast_floor_state(conn.channel_id)
 
+    async def _allow_ws_frame(self, bucket: str) -> bool:
+        """Per-device WS frame rate limit (same fixed-window limiter as REST)."""
+        try:
+            return await check_rate_limit(
+                self.redis,
+                bucket,
+                settings.floor_rate_limit,
+                settings.floor_rate_window_seconds,
+            )
+        except Exception:
+            # A Redis hiccup must not take realtime voice down; the REST/floor
+            # layer still enforces its own limits.
+            log.exception("ws rate-limit check failed for %s", bucket)
+            return True
+
     async def handle_text(self, conn: Conn, mtype: str, data: dict) -> None:
         if mtype == "ping":
             await safe_send(conn.ws, {"type": "pong", "data": {}})
             return
         if mtype == "join":
+            device_key = str(data.get("device_id", "")) or conn.device_id or conn.user_id
+            if not await self._allow_ws_frame(f"ws:join:{conn.user_id}:{device_key}"):
+                await safe_send(
+                    conn.ws,
+                    {"type": "error", "data": {"code": "rate_limited", "scope": "join"}},
+                )
+                await self._record_security(
+                    str(data.get("channel_id", "")), conn.user_id, "ws.join_rate_limited"
+                )
+                return
             await self._handle_join(conn, data)
             return
         if conn.channel_id is None:
@@ -413,6 +446,19 @@ class Hub:
         if mtype.startswith("signaling."):
             await self._relay_signaling(conn, mtype, data)
         elif mtype == "floor.request":
+            device_key = conn.device_id or conn.user_id
+            if not await self._allow_ws_frame(f"ws:floor:{channel_id}:{device_key}"):
+                await safe_send(
+                    conn.ws,
+                    {"type": "floor.denied", "data": {
+                        "channel_id": channel_id, "reason": "rate_limited",
+                        "holder_device_id": None, "queue_position": None,
+                    }},
+                )
+                await self._record_security(
+                    channel_id, conn.user_id, "ws.floor_rate_limited"
+                )
+                return
             await self._floor_request(conn, channel_id, data, override=False)
         elif mtype == "floor.override":
             await self._floor_request(conn, channel_id, data, override=True)

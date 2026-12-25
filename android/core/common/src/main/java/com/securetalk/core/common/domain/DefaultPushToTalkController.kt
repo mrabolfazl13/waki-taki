@@ -97,11 +97,25 @@ class DefaultPushToTalkController(
     private var lastPressAtMs = 0L
 
     override fun setActiveChannel(channelId: ChannelId?) {
-        if (channelId != activeChannelId && _transmitting.value) {
-            // Channel switched mid-transmission: release the floor of the old channel.
-            controllerScope.launch { releaseInternal() }
-        }
+        val previous = activeChannelId
+        if (channelId == previous) return
         activeChannelId = channelId
+        if (previous != null && _transmitting.value) {
+            // Channel switched mid-transmission: release the floor of the old
+            // channel. Pass the old id explicitly - activeChannelId is already
+            // the new channel by the time the coroutine runs.
+            controllerScope.launch { releaseInternal(previous) }
+        } else if (previous != null && _floorState.value is FloorState.Queued) {
+            // Left the channel while waiting in the queue: stop waiting and
+            // discard the prewarmed microphone (no floor held yet).
+            controllerScope.launch {
+                queueJob?.cancel()
+                queueJob = null
+                pressGeneration++
+                audioEngine.cancelPrewarm()
+                _floorState.value = FloorState.Idle
+            }
+        }
     }
 
     override suspend fun press(): Result<Unit> {
@@ -322,8 +336,8 @@ class DefaultPushToTalkController(
         releaseInternal()
     }
 
-    private suspend fun releaseInternal() {
-        val channelId = activeChannelId ?: return
+    private suspend fun releaseInternal(channelId: ChannelId? = activeChannelId) {
+        if (channelId == null) return
         DiagLog.i(TAG, "release: channel=${channelId.value} transmitting=${_transmitting.value}")
         pressGeneration++
         captureJob?.cancel()

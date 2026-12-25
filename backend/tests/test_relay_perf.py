@@ -7,7 +7,7 @@ import time
 import fakeredis.aioredis
 import pytest
 
-from app.realtime.hub import Conn, MEDIA_HEADER, Hub
+from app.realtime.hub import MEDIA_HEADER, Conn, Hub
 
 pytestmark = pytest.mark.asyncio
 

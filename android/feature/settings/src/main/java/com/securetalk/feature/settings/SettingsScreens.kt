@@ -30,6 +30,7 @@ import com.securetalk.core.common.domain.AudioEngine
 import com.securetalk.core.common.domain.CommunicationTransport
 import com.securetalk.core.common.domain.ConnectionMonitor
 import com.securetalk.core.common.domain.PushToTalkController
+import com.securetalk.core.common.model.AudioRoute
 import com.securetalk.core.common.model.ConnectionState
 import com.securetalk.core.database.data.SettingsRepository
 import com.securetalk.core.design.StAvatar
@@ -138,12 +139,55 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settingsFlow.collectAsState()
-    var name by remember(settings.displayName) { mutableStateOf(settings.displayName) }
-    var url by remember(settings.apiBaseUrl) { mutableStateOf(settings.apiBaseUrl) }
     val connection by viewModel.connectionMonitor.state.collectAsState()
     val session by viewModel.session.collectAsState()
     val saving by viewModel.saving.collectAsState()
     val savedMessage by viewModel.savedMessage.collectAsState()
+
+    SettingsContent(
+        settings = settings,
+        displayName = session.displayName,
+        connection = connection,
+        saving = saving,
+        savedMessage = savedMessage,
+        onSetDisplayName = viewModel::setDisplayName,
+        onSetApiBaseUrl = viewModel::setApiBaseUrl,
+        onSetDefaultSpeaker = viewModel::setDefaultSpeaker,
+        onSetDiagnostics = viewModel::setDiagnostics,
+        onLogoutConfirmed = {
+            onStopPttService()
+            viewModel.logout(onLogout)
+        },
+        onBack = onBack,
+        onGoDevices = onGoDevices,
+        onGoDiagnostics = onGoDiagnostics,
+        onGoSecurity = onGoSecurity,
+    )
+}
+
+/**
+ * Stateless Settings UI so Compose tests can assert Persian labels, the back
+ * affordance and navigation without booting Hilt.
+ */
+@Composable
+fun SettingsContent(
+    settings: SettingsRepository.Settings,
+    displayName: String,
+    connection: ConnectionState,
+    saving: Boolean,
+    savedMessage: String?,
+    onSetDisplayName: (String) -> Unit,
+    onSetApiBaseUrl: (String) -> Unit,
+    onSetDefaultSpeaker: (Boolean) -> Unit,
+    onSetDiagnostics: (Boolean) -> Unit,
+    onLogoutConfirmed: () -> Unit,
+    onBack: () -> Unit = {},
+    onGoDevices: () -> Unit = {},
+    onGoDiagnostics: () -> Unit = {},
+    onGoSecurity: () -> Unit = {},
+) {
+    var name by remember(settings.displayName) { mutableStateOf(settings.displayName) }
+    var url by remember(settings.apiBaseUrl) { mutableStateOf(settings.apiBaseUrl) }
     var confirmLogout by remember { mutableStateOf(false) }
     val t = stTokens()
     val online = connection == ConnectionState.ONLINE_CONNECTED
@@ -161,10 +205,10 @@ fun SettingsScreen(
             accent = if (online) t.emerald else t.txRed,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StAvatar(session.displayName.ifBlank { settings.displayName }, size = 46.dp)
+                StAvatar(displayName.ifBlank { settings.displayName }, size = 46.dp)
                 Column(Modifier.weight(1f)) {
                     Text(
-                        session.displayName.ifBlank { settings.displayName.ifBlank { "بدون ورود" } },
+                        displayName.ifBlank { settings.displayName.ifBlank { "بدون ورود" } },
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
@@ -180,7 +224,7 @@ fun SettingsScreen(
         StCard(Modifier.padding(horizontal = 16.dp)) {
             StTextField(value = name, onValueChange = { name = it }, label = "نام نمایشی")
             Spacer(Modifier.height(10.dp))
-            StButton("ذخیره نام", { viewModel.setDisplayName(name) }, enabled = !saving, compact = true)
+            StButton("ذخیره نام", { onSetDisplayName(name) }, enabled = !saving, compact = true)
         }
 
         StSectionLabel("شبکه")
@@ -192,7 +236,7 @@ fun SettingsScreen(
                 color = t.greyText,
             )
             Spacer(Modifier.height(10.dp))
-            StButton("ذخیره سرور", { viewModel.setApiBaseUrl(url) }, enabled = !saving, compact = true)
+            StButton("ذخیره سرور", { onSetApiBaseUrl(url) }, enabled = !saving, compact = true)
         }
 
         savedMessage?.let { msg ->
@@ -220,7 +264,7 @@ fun SettingsScreen(
                     Text("پیش‌فرض: بلندگو هنگام صحبت", style = MaterialTheme.typography.bodyLarge)
                     Text("ارسال صدا به بلندگوی گوشی", style = MaterialTheme.typography.labelSmall, color = t.greyText)
                 }
-                StSwitch(checked = settings.defaultSpeaker, onCheckedChange = viewModel::setDefaultSpeaker)
+                StSwitch(checked = settings.defaultSpeaker, onCheckedChange = onSetDefaultSpeaker)
             }
             Spacer(Modifier.height(8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
@@ -228,8 +272,12 @@ fun SettingsScreen(
                     Text("گردآوری عیب‌یابی", style = MaterialTheme.typography.bodyLarge)
                     Text("ذخیره محلی تغییرات اتصال", style = MaterialTheme.typography.labelSmall, color = t.greyText)
                 }
-                StSwitch(checked = settings.diagnosticsEnabled, onCheckedChange = viewModel::setDiagnostics)
+                StSwitch(checked = settings.diagnosticsEnabled, onCheckedChange = onSetDiagnostics)
             }
+            Spacer(Modifier.height(10.dp))
+            Text("مسیرهای صوتی", style = MaterialTheme.typography.titleSmall)
+            Spacer(Modifier.height(4.dp))
+            AudioRoutesList()
         }
 
         Spacer(Modifier.height(16.dp))
@@ -251,8 +299,7 @@ fun SettingsScreen(
                 TextButton(
                     onClick = {
                         confirmLogout = false
-                        onStopPttService()
-                        viewModel.logout(onLogout)
+                        onLogoutConfirmed()
                     },
                 ) { Text("خروج", color = t.txRed) }
             },
@@ -263,6 +310,38 @@ fun SettingsScreen(
     }
 }
 
+/** Persian labels + short descriptions for every supported audio route. */
+@Composable
+fun AudioRoutesList(modifier: Modifier = Modifier) {
+    val t = stTokens()
+    Column(
+        modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        AudioRoute.entries.forEach { route ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(route.labelFa(), style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    audioRouteHintFa(route),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = t.greyText,
+                )
+            }
+        }
+    }
+}
+
+private fun audioRouteHintFa(route: AudioRoute): String = when (route) {
+    AudioRoute.SPEAKER -> "پخش از بلندگوی اصلی گوشی"
+    AudioRoute.EARPIECE -> "پخش از گوشی تلفن"
+    AudioRoute.WIRED -> "هدفون یا هندزفری سیمی"
+    AudioRoute.BLUETOOTH -> "هدفون یا اسپیکر بلوتوثی"
+}
+
 /** Audio settings: codec + audio path documentation and speaker toggle. */
 @Composable
 fun AudioSettingsScreen(
@@ -270,6 +349,20 @@ fun AudioSettingsScreen(
     viewModel: SettingsViewModel = hiltViewModel(),
 ) {
     val settings by viewModel.settingsFlow.collectAsState()
+
+    AudioSettingsContent(
+        settings = settings,
+        onSetDefaultSpeaker = viewModel::setDefaultSpeaker,
+        onBack = onBack,
+    )
+}
+
+@Composable
+fun AudioSettingsContent(
+    settings: SettingsRepository.Settings,
+    onSetDefaultSpeaker: (Boolean) -> Unit,
+    onBack: () -> Unit = {},
+) {
     val t = stTokens()
     Column(
         Modifier
@@ -294,11 +387,15 @@ fun AudioSettingsScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
+        StSectionLabel("مسیرهای صدا")
+        StCard(Modifier.padding(horizontal = 16.dp), accent = t.emerald) {
+            AudioRoutesList()
+        }
         StSectionLabel("خروجی")
         StCard(Modifier.padding(horizontal = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Text("پیش‌فرض: بلندگو", style = MaterialTheme.typography.bodyLarge)
-                StSwitch(checked = settings.defaultSpeaker, onCheckedChange = viewModel::setDefaultSpeaker)
+                StSwitch(checked = settings.defaultSpeaker, onCheckedChange = onSetDefaultSpeaker)
             }
         }
         Spacer(Modifier.height(24.dp))

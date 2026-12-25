@@ -68,6 +68,20 @@ object Routes {
 }
 
 /**
+ * Back affordance for secondary screens: always lands on HOME in one click,
+ * even from a deeper stack (e.g. Settings -> Devices) or when the screen was
+ * opened as a cold-start/deep-link root with nothing left on the back stack.
+ */
+fun NavHostController.backToHome() {
+    if (!popBackStack(Routes.HOME, inclusive = false)) {
+        navigate(Routes.HOME) {
+            popUpTo(0) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+}
+
+/**
  * Navigation covering the full screen set:
  * onboarding(3) auth(3) home(1) channels(3) channel(2) members(1)
  * local_network(3) security(2) settings(2) devices(1) diagnostics(1) = 22 screens.
@@ -199,7 +213,7 @@ fun SecureTalkApp(
                         popUpTo(Routes.HOME)
                     }
                 },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.backToHome() },
             )
         }
         composable(
@@ -213,7 +227,7 @@ fun SecureTalkApp(
                         popUpTo(Routes.HOME)
                     }
                 },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.backToHome() },
             )
         }
         composable(Routes.CHANNEL_INVITE) { entry ->
@@ -221,7 +235,7 @@ fun SecureTalkApp(
             ChannelInviteScreen(
                 channelId = channelId,
                 onDone = { navController.popBackStack() },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.backToHome() },
             )
         }
 
@@ -265,7 +279,7 @@ fun SecureTalkApp(
                 onInvite = { id ->
                     navController.navigate(Routes.CHANNEL_INVITE.replace("{channelId}", id))
                 },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.backToHome() },
             )
         }
         composable(Routes.MEMBERS) { entry ->
@@ -275,7 +289,7 @@ fun SecureTalkApp(
                 onInvite = { id ->
                     navController.navigate(Routes.CHANNEL_INVITE.replace("{channelId}", id))
                 },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.backToHome() },
             )
         }
 
@@ -292,7 +306,7 @@ fun SecureTalkApp(
                 OfflineHubScreen(
                     initialPayload = "",
                     initialNotice = notice,
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.backToHome() },
                     onStartService = { LocalHostService.start(context) },
                     onStopService = { LocalHostService.stop(context) },
                     onEnterChannel = { id, name ->
@@ -316,7 +330,7 @@ fun SecureTalkApp(
             } else {
                 OfflineHubScreen(
                     initialPayload = entry.arguments?.getString("payload").orEmpty(),
-                    onBack = { navController.popBackStack() },
+                    onBack = { navController.backToHome() },
                     onStartService = { LocalHostService.start(context) },
                     onStopService = { LocalHostService.stop(context) },
                     onEnterChannel = { id, name ->
@@ -334,7 +348,7 @@ fun SecureTalkApp(
         composable(Routes.SECURITY) {
             SecurityOverviewScreen(
                 onVerifyKeys = { navController.navigate("security/verify?fp=") },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.backToHome() },
             )
         }
         composable(
@@ -343,7 +357,7 @@ fun SecureTalkApp(
         ) { entry ->
             KeyVerificationScreen(
                 remoteFingerprint = entry.arguments?.getString("fp") ?: "",
-                onBack = { navController.popBackStack() },
+                onBack = { navController.backToHome() },
             )
         }
 
@@ -354,16 +368,16 @@ fun SecureTalkApp(
                 onGoDevices = { navController.navigate(Routes.DEVICES) },
                 onGoDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
                 onGoSecurity = { navController.navigate(Routes.SECURITY) },
-                onBack = { navController.popBackStack() },
+                onBack = { navController.backToHome() },
                 onStopPttService = { PttSessionService.stop(context) },
             )
         }
         composable(Routes.AUDIO_SETTINGS) {
-            AudioSettingsScreen(onBack = { navController.popBackStack() })
+            AudioSettingsScreen(onBack = { navController.backToHome() })
         }
 
         // ---- devices (1) + diagnostics (1) ---------------------------------------------------------------
-        composable(Routes.DEVICES) { DevicesScreen(onBack = { navController.popBackStack() }) }
-        composable(Routes.DIAGNOSTICS) { DiagnosticsScreen(onBack = { navController.popBackStack() }) }
+        composable(Routes.DEVICES) { DevicesScreen(onBack = { navController.backToHome() }) }
+        composable(Routes.DIAGNOSTICS) { DiagnosticsScreen(onBack = { navController.backToHome() }) }
     }
 }

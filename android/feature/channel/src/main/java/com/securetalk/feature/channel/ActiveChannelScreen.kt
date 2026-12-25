@@ -352,25 +352,11 @@ fun ActiveChannelScreen(
 
         // Host-only: approve incoming guests without leaving the channel.
         if (pendingLocalJoins.isNotEmpty()) {
-            StCard(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                accent = t.amber,
-            ) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("درخواست ورود به گروه", style = MaterialTheme.typography.labelLarge, color = t.amber)
-                    if (pendingLocalJoins.size > 1) {
-                        androidx.compose.material3.TextButton(onClick = { pendingLocalJoins.forEach { viewModel.approveLocalJoin(it.requestId) } }) {
-                            Text("تأیید همه")
-                        }
-                    }
-                }
-                pendingLocalJoins.take(2).forEach { req ->
-                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(req.displayName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
-                        StButton("تأیید ورود", { viewModel.approveLocalJoin(req.requestId) }, compact = true)
-                    }
-                }
-            }
+            PendingLocalJoinsCard(
+                pending = pendingLocalJoins,
+                onApprove = viewModel::approveLocalJoin,
+                onApproveAll = { pendingLocalJoins.forEach { viewModel.approveLocalJoin(it.requestId) } },
+            )
         }
 
         // ---- PTT: requires mic permission; mic-type foreground service starts only
@@ -456,6 +442,39 @@ fun ActiveChannelScreen(
 }
 private fun holderName(members: List<com.securetalk.core.common.model.Member>, holder: com.securetalk.core.common.model.DeviceId): String =
     members.firstOrNull { it.deviceId == holder }?.displayName ?: holder.value.take(8)
+
+/**
+ * In-channel host approval banner (stateless so Compose tests can drive
+ * [pending] -> tap «تأیید ورود» -> disappear once approved).
+ */
+@Composable
+fun PendingLocalJoinsCard(
+    pending: List<com.securetalk.core.network.localhost.LocalHostServer.PendingJoin>,
+    onApprove: (String) -> Unit,
+    onApproveAll: () -> Unit,
+) {
+    val t = stTokens()
+    if (pending.isEmpty()) return
+    StCard(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        accent = t.amber,
+    ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text("درخواست ورود به گروه", style = MaterialTheme.typography.labelLarge, color = t.amber)
+            if (pending.size > 1) {
+                androidx.compose.material3.TextButton(onClick = onApproveAll) {
+                    Text("تأیید همه")
+                }
+            }
+        }
+        pending.take(2).forEach { req ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(req.displayName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
+                StButton("تأیید ورود", { onApprove(req.requestId) }, compact = true)
+            }
+        }
+    }
+}
 
 @Composable
 fun ChannelSettingsScreen(

@@ -1,6 +1,38 @@
 # WakiTaki — CHANGELOG
 
-**نسخهٔ فعلی: `0.16.0` (2026-12-25)**
+**نسخهٔ فعلی: `0.2.0` (2026-12-25)**
+
+## [0.2.0] — 2026-12-25
+
+**فاز ۴: تست‌های یکپارچه، کنترل کیفیت خودکار و آماده‌سازی نسخهٔ پایدار — ۴ گروه تست (`T4-1..T4-4`)، `versionCode 20`**
+
+### T4-1 — تست یکپارچهٔ مسیر صدای محلی روی سرور واقعی
+- تست جدید `LocalVoicePipelineIntegrationTest` دو کلاینت واقعی (`LocalTransport` + `LocalHostServer` واقعی + `BcCryptoEngine`/X3DH/`SenderKeyManager` واقعی) را وصل می‌کند: انتشار باندل عمومی ← توزیع پاکت کلید فرستنده از طریق WS ← `encryptMedia` ← ارسال باینری ← دریافت و `decryptMedia` با خروجی بایت‌به‌بایت برابر برای ۱۰۰ فریم پشت‌سرهم با `seq` صعودی و بدون رد `ReplayWindow`.
+- سناریوی قطع/وصل WS و ساخت دوبارهٔ `LocalPreKeyBundleDirectory` ← `BundleOffer` همچنان برمی‌گردد.
+- سناریوی دو سوکت با یک `device_id` (تکمیل T1-2): سوکت دوم جایگزین اولی می‌شود و باندل/کف نشست جدید حفظ می‌شود.
+- رفع مسابقهٔ واقعی کشف‌شده در تست: در `BaseWsTransport` callback سوکت قدیمی می‌توانست `openSignal`/وضعیت سوکت جدید را خراب کند؛ با `connectionGeneration` و `invalidateSocketCallbacks()` در `disconnect()` و `LocalTransport.updateEndpoint` مهار شد.
+
+### T4-2 — تست‌های State Machine کف صحبت و ViewModel آفلاین
+- `PushToTalkStateMachineTest` (۳ تست): رها کردن دکمه در صف پیش از grant باعث `startCapture` نمی‌شود؛ صف ← grant فقط یک بار `startCapture` می‌کند؛ خروج از کانال وسط صحبت `floor.release` کانال قدیم را می‌فرستد و ضبط را می‌بندد. `DefaultPushToTalkController.setActiveChannel` هم برای رها کردن کف/لغو صف کانال قبلی اصلاح شد.
+- `LocalNetworkViewModelTest` (۳ تست): دوبار کلیک «شروع گروه» با قفل `startingGroup` فقط یک کانال می‌سازد؛ `hostRunning` وضعیت واقعی سرویس از قبل روشن و روشن‌شدن بیرونی پس از ساخت ViewModel را همگام نشان می‌دهد.
+
+### T4-3 — تست‌های UI و ناوبری Compose
+- `Phase4UiTest` با `createComposeRule` + Robolectric (۹ تست):
+  - دکمهٔ برگشت (`contentDescription = "بازگشت"`) از صفحهٔ فرعی، از پشتهٔ تودرتو (تنظیمات ← دستگاه‌ها) و همچنین از ریشهٔ cold-start/deep-link با یک کلیک به `HOME` می‌رسد؛ `NavHostController.backToHome()` با `popBackStack(Routes.HOME, false)` در همهٔ صفحات فرعی به‌کار رفت.
+  - فهرست فارسی مسیرهای صدا (`بلندگو`، `گوشی`، `هدفون سیمی`، `بلوتوث`) در تنظیمات و صفحهٔ صدا نمایش داده می‌شود و متن خام `connection ·` وجود ندارد.
+  - جریان تأیید داخل کانال: ظهور کارت `pendingLocalJoins` و دکمهٔ «تأیید ورود» و پنهان‌شدن آن پس از تأیید.
+  - دسترس‌پذیری: `contentDescription` و هدف لمسی ۴۸dp برای آیکون‌های تنظیمات/منوی کانال/برگشت و عدم بیرون‌زدگی متن دکمهٔ بلند در مقیاس فونت ۱.۳ برابر.
+- برای تست‌پذیری، `SettingsContent`، `AudioSettingsContent`، `AudioRoutesList` و `PendingLocalJoinsCard` به composable بدون state/Hilt جدا شدند.
+
+### T4-4 — تست‌های حمله و بار بک‌اند
+- محدودیت نرخ فریم‌های WS در `hub.py`: سطل `ws:join:{user}:{device}` و `ws:floor:{channel}:{device}` با ۱۰ درخواست در ۱۰ ثانیه (`floor_rate_limit`/`floor_rate_window_seconds`)؛ پاسخ‌ها `rate_limited` (scope=join) و `floor.denied` با دلیل `rate_limited` و ثبت امنیتی throttled.
+- تست‌ها: `test_ws.py` (`TestWSFrameRateLimits` شامل سطل مستقل هر دستگاه، و `TestEpochChangeBetweenFrames` با رد `epoch_mismatch` و پذیرش epoch جدید)، `test_floor_lease.py` (۲ تست انقضای lease و واگذاری کف)، و بازتأیید سقف لاگ امنیتی در `test_security_throttle.py` (۲ تست).
+- رفع واقعی: `Hub._on_channel_event` با رویداد `epoch_rotated` کش epoch اتصال‌های زنده را همگام می‌کند تا فریم بعدی بلافاصله با epoch جدید سنجیده شود.
+
+### معیارهای SLO و تست‌ها
+- چک‌لیست کامل پذیرش SLO (زمان کلید تا صدا <۴۰۰ms، نسبت `media.rx/media.tx` >۹۸٪، تطابق `packetsDecoded` با `media.rx` با اختلاف <۵٪، تأخیر end-to-end <۱۵۰ms با بافر ۲–۴ فریم، مسیرهای ۱ لمسی و دسترس‌پذیری) همراه با محل استخراج از خروجی «گزارش عیب‌یابی» در `docs/PROGRESS.md` ثبت شد؛ سنجش‌های میدانی واقعی (بدون دادهٔ ساختگی) باقی‌مانده‌اند.
+- بک‌اند: **73 passed, 1 skipped** (`pytest -q`).
+- اندروید: `./gradlew test` موفق (همهٔ ماژول‌ها؛ شامل تست‌های جدید T4-1/T4-2/T4-3).
 
 ## [0.16.0] — 2026-12-25
 

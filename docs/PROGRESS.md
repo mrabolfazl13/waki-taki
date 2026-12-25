@@ -662,3 +662,45 @@ fetch & pick channel -> wait approval -> dumped back to online Home). Replaced w
 - T3-4: `LocalNetworkViewModel.kt` مستقل؛ حذف `HostSetupScreen`، `LocalJoinScreen`، `HotspotGuideScreen` و `ModeSelectScreen` (و مسیرهای `MODE_SELECT`/`HOTSPOT_GUIDE`)؛ حفظ `Routes.HOST_SETUP`/`Routes.LOCAL_JOIN` روی `OfflineHubScreen`.
 - T3-5: qualifier مشترک `@ApplicationScope` (`core:common`) و تزریق به موتور صدا، کنترلر PTT، مانیتور اتصال؛ عدم لغو scope مشترک در `release()/cancel()`؛ JSON سرور محلی با `buildJsonObject/buildJsonArray`؛ حذف `runBlocking` از `baseUrl` با آینهٔ SharedPreferences و همگام‌سازی DataStore؛ URL پویا برای REST (Interceptor) و WS (provider) بدون ری‌استارت.
 - تست: `./gradlew test` سبز؛ `:app:compileDebugKotlin` سبز.
+
+
+## 0.2.0 (versionCode 20) — فاز ۴: تست‌های یکپارچه، کنترل کیفیت و پذیرش SLO — 2026-12-25
+- **نسخه:** `versionCode 20` / `versionName "0.2.0"` (همگام‌سازی `APP_VERSION` بک‌اند و `web/package.json` روی `0.2.0`).
+
+### T4-1 — تست یکپارچهٔ مسیر صدای محلی روی سرور واقعی
+- فایل: `android/core/network/src/test/java/com/securetalk/core/network/LocalVoicePipelineIntegrationTest.kt` (۳ تست).
+- پوشش: دو کلاینت واقعی `LocalTransport` ↔ `LocalHostServer` واقعی با `BcCryptoEngine`/X3DH/`SenderKeyManager` واقعی؛ انتشار باندل ← توزیع پاکت کلید فرستنده از WS ← `encryptMedia` ← ارسال باینری ← دریافت/`decryptMedia` بایت‌به‌بایت برابر برای ۱۰۰ فریم با `seq` صعودی و بدون رد `ReplayWindow`؛ قطع/وصل WS + ساخت دوبارهٔ `LocalPreKeyBundleDirectory` و دریافت `BundleOffer`؛ دو سوکت با یک `device_id` (سوکت دوم برنده، باندل/کف نشست جدید حفظ می‌شود — T1-2).
+- رفع باگ واقعی: در `BaseWsTransport` callback سوکت کهنه می‌توانست `openSignal`/state سوکت تازه را خراب کند؛ `connectionGeneration` و `invalidateSocketCallbacks()` اضافه و در `disconnect()` و `LocalTransport.updateEndpoint` صدا زده شد.
+- تست: `:core:network:testDebugUnitTest` سبز (۲۰ تست ماژول).
+
+### T4-2 — تست‌های State Machine کف صحبت و ViewModel آفلاین
+- فایل‌ها: `android/core/common/src/test/.../PushToTalkStateMachineTest.kt` (۳ تست) و `android/feature/local_network/src/test/.../LocalNetworkViewModelTest.kt` (۳ تست).
+- PTT: صف (`queue_position=1`) ← رها پیش از grant ⇒ بدون `startCapture`؛ صف ← grant ⇒ دقیقاً یک بار `startCapture`؛ خروج از کانال وسط صحبت ⇒ ارسال `floor.release` کانال قدیم و بستن ضبط. `DefaultPushToTalkController.setActiveChannel` برای رهاسازی کف/لغو صف کانال قبلی اصلاح شد.
+- OfflineHub VM: دوبار کلیک «شروع گروه» با قفل `startingGroup` فقط یک کانال می‌سازد؛ `hostRunning` با وضعیت واقعی سرویس (روشن از قبل / روشن‌شده بیرونی) همگام می‌شود.
+- تست: `:core:common:testDebugUnitTest` و `:feature:local_network:testDebugUnitTest` سبز.
+
+### T4-3 — تست‌های UI و ناوبری Compose
+- فایل: `android/app/src/test/java/com/securetalk/app/ui/Phase4UiTest.kt` (۹ تست، Robolectric + `createComposeRule`).
+- دکمهٔ برگشت (`contentDescription = "بازگشت"`) از صفحهٔ فرعی، از پشتهٔ تودرتو (تنظیمات ← دستگاه‌ها) و از ریشهٔ cold-start/deep-link با یک کلیک به `HOME` می‌رسد؛ `NavHostController.backToHome()` با `popBackStack(Routes.HOME, inclusive = false)` در `SecureTalkApp.kt` جای `popBackStack()` تنها را گرفت.
+- فهرست فارسی مسیرهای صدا در تنظیمات و صفحهٔ صدا (`AudioRoutesList`: بلندگو/گوشی/هدفون سیمی/بلوتوث) و نبود متن خام `connection ·`؛ کارت تأیید داخل کانال (`PendingLocalJoinsCard`) با دکمهٔ «تأیید ورود» ظاهر و پس از تأیید پنهان می‌شود.
+- دسترس‌پذیری: `contentDescription` و هدف لمسی ۴۸dp برای برگشت/تنظیمات/منوی کانال و ماندن متن دکمهٔ بلند داخل دکمه در مقیاس فونت ۱.۳ برابر (تست ساختاری؛ سنجش شکل‌دهی واقعی فونت فارسی نیازمند تست میدانی/دستگاهی است چون Robolectric متریک فونت واقعی را شبیه‌سازی نمی‌کند).
+- برای تست‌پذیری: `SettingsContent`، `AudioSettingsContent`، `AudioRoutesList` و `PendingLocalJoinsCard` از Hilt/state جدا شدند؛ `Routes.HOST_SETUP`/`Routes.LOCAL_JOIN` دست‌نخورده ماندند.
+- تست: `:app:testDebugUnitTest` سبز (۹ تست جدید).
+
+### T4-4 — تست‌های حمله و بار بک‌اند
+- `backend/app/realtime/hub.py`: محدودیت نرخ WS برای `join` (سطل `ws:join:{user_id}:{device_key}`) و `floor.request` (سطل `ws:floor:{channel_id}:{device_key}`) با ۱۰ درخواست در ۱۰ ثانیه؛ پاسخ‌های `rate_limited` (scope=join) و `floor.denied` با دلیل `rate_limited` و ثبت امنیتی throttle‌شده. رویداد `epoch_rotated` نیز کش epoch اتصال‌های زنده را همگام می‌کند.
+- تست‌ها: `TestWSFrameRateLimits` (۲ تست: سقف join و سقف floor.request با سطل مستقل هر دستگاه) و `TestEpochChangeBetweenFrames` (۱ تست: رد `epoch_mismatch` برای فریم epoch قدیمی و رلهٔ فریم epoch جدید بین دو فریم) در `backend/tests/test_ws.py`؛ `test_floor_lease.py` (۲ تست انقضای lease و واگذاری کف)؛ بازتأیید سقف لاگ امنیتی P0-5 در `test_security_throttle.py` (۲ تست).
+- تست: `pytest -q` در `backend` ⇒ **73 passed, 1 skipped**.
+
+### چک‌لیست پذیرش SLO نسخهٔ ۰.۲.۰
+شاخص‌های میدانی از «گزارش عیب‌یابی» (`DiagLog.dump()` / `DiagExport`) استخراج می‌شوند؛ هیچ عدد میدانی ساختگی ثبت نشده و موارد نیازمند دستگاه با وضعیت «در انتظار تست میدانی» مشخص‌اند.
+
+| شاخص | هدف | محل استخراج از گزارش عیب‌یابی | پوشش خودکار / وضعیت |
+|---|---|---|---|
+| زمان کلید تا صدای واقعی | `press` تا اولین `tx sent packet` با `rms > 300` کمتر از ۴۰۰ms | `DefaultPushToTalkController`: `startTransmitting: capture started press->captureMs=...`، `tx sent packet ... press->txMs=...`؛ `AndroidAudioEngine`: `mic frame #... rms=...` | تست State Machine مسیر press/queue/grant/startCapture؛ سنجش مقدار میدانی در انتظار دستگاه |
+| نسبت بسته‌های رمزگشایی‌شده به ارسال‌شده | `media.rx / media.tx` بالای ۹۸٪ در Wi-Fi محلی | بخش `throughput (counted, not sampled)` در `DiagLog.dump()`: `media.tx: total=... bytes=...` و `media.rx: total=...` | T4-1: ۱۰۰/۱۰۰ فریم رمزگشایی و بایت‌برابر در تست یکپارچه؛ نسبت میدانی در انتظار دستگاه |
+| تولید PCM در پخش | `playback: packet #... pcmSamples=960` با `rms` غیرصفر؛ `packetsDecoded` هم‌راستا با `media.rx` (اختلاف <۵٪ پس از گرم شدن) | `AndroidAudioEngine`: `playback: packet #N encodedBytes=... pcmSamples=960 rms=...` و `playbackLoop ended ... decoded=... underflows=...`؛ شمارنده‌های `media.rx` | تست کدک IMA ADPCM (۹۶۰ نمونه) و تست یکپارچه؛ سنجش میدانی در انتظار دستگاه |
+| تأخیر کلی صدا روی LAN | زیر ۱۵۰ms با بافر جیتر هدف ۲–۴ فریم | `JitterBuffer.kt`: `minDepth=2`، `targetDepth=3`، `maxDepth=20` (سقف ۴۰۰ms)؛ برای تأخیر end-to-end برچسب مستقیم وجود ندارد و از زمان‌های `mic frame`/`tx sent`/`playback` در گزارش عیب‌یابی محاسبه می‌شود | تست‌های JitterBuffer؛ سنجش end-to-end نیازمند دو دستگاه واقعی (در انتظار تست میدانی) |
+| مسیر دسترسی کاربر | میزبان تا QR: ۱ دکمه؛ مهمان تا درخواست ورود: ۱ لمس روی نام گروه؛ تأیید میزبان: ۱ لمس در هاب و داخل کانال | `OfflineHubScreen` (`startQuickGroup`، `joinHostFirstChannel`) و `PendingLocalJoinsCard`/`approveLocalJoin` | VM: دوبار کلیک شروع گروه = یک کانال؛ UI: تأیید داخل کانال با یک کلیک و پنهان‌شدن کارت؛ مسیرهای هاب نیازمند تأیید میدانی |
+| دسترس‌پذیری | حداقل ۴۸dp همهٔ اهداف لمسی؛ `contentDescription` روی آیکون‌های قابل کلیک (تنظیمات، بازنگری، برگشت، منوی سه‌نقطه)؛ مقیاس فونت ۱.۳ برابر بدون بریده‌شدن متن دکمه‌ها | `StMinTouchTarget`/`StIconButton`/`StTopBar` | `Phase4UiTest`: ۴۸dp و `contentDescription` برای برگشت/تنظیمات/منوی کانال، ماندن متن دکمه در مقیاس ۱.۳ (ساختاری)؛ بازبینی چشمی فارسی روی دستگاه در انتظار تست میدانی |
+| تست‌های رگرسیون فاز ۴ | همهٔ تست‌های جدید و قدیمی سبز | `pytest -q` بک‌اند و `./gradlew test` اندروید | بک‌اند: 73 passed, 1 skipped؛ اندروید: `./gradlew test` سبز (همهٔ ماژول‌ها)

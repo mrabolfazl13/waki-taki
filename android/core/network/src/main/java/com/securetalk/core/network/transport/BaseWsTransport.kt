@@ -63,6 +63,7 @@ abstract class BaseWsTransport(
 
     protected var webSocket: WebSocket? = null
     private val userInitiatedClose = AtomicBoolean(false)
+    private val connectionGeneration = java.util.concurrent.atomic.AtomicLong(0)
     private var reconnectAttempt = 0
     @Volatile protected var activeChannel: ChannelId? = null
 
@@ -132,8 +133,11 @@ abstract class BaseWsTransport(
         openSignal.set(signal)
         _state.value = TransportState.CONNECTING
 
+        // Each socket gets its own listener generation: async close/failure
+        // callbacks from a superseded socket must not touch the new handshake.
+        val generation = connectionGeneration.incrementAndGet()
         val socket = try {
-            client.newWebSocket(request, listener)
+            client.newWebSocket(request, listener(generation))
         } catch (e: Exception) {
             openSignal.compareAndSet(signal, null)
             _state.value = TransportState.DISCONNECTED
@@ -153,8 +157,14 @@ abstract class BaseWsTransport(
         return Result.failure(IllegalStateException("WebSocket handshake failed"))
     }
 
+    /** Makes callbacks from the current socket stale (e.g. endpoint switch). */
+    protected fun invalidateSocketCallbacks() {
+        connectionGeneration.incrementAndGet()
+    }
+
     override suspend fun disconnect() {
         userInitiatedClose.set(true)
+        invalidateSocketCallbacks()
         reconnectJob?.cancel()
         reconnectJob = null
         openSignal.getAndSet(null)?.complete(false)
@@ -253,8 +263,11 @@ abstract class BaseWsTransport(
         if (_state.value == TransportState.RECONNECTING) scheduleReconnect()
     }
 
-    private val listener = object : WebSocketListener() {
+    private fun listener(generation: Long) = object : WebSocketListener() {
+        private fun stale(): Boolean = connectionGeneration.get() != generation
+
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            if (stale()) return
             reconnectAttempt = 0
             _state.value = TransportState.CONNECTED
             DiagLog.i("WS", "socket OPEN (${this@BaseWsTransport.javaClass.simpleName})")
@@ -265,6 +278,7 @@ abstract class BaseWsTransport(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
+            if (stale()) return
             val decoded = WsProtocol.decode(text)
             if (decoded == null) {
                 if (DiagLog.shouldLog("ws_decode_drop", first = 5, every = 50)) {
@@ -277,6 +291,7 @@ abstract class BaseWsTransport(
         }
 
         override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            if (stale()) return
             val decoded = WsProtocol.decodeMedia(bytes.toByteArray())
             if (decoded == null) {
                 if (DiagLog.shouldLog("ws_media_drop", first = 3, every = 100)) {
@@ -288,6 +303,9 @@ abstract class BaseWsTransport(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            // A superseded socket's async close/failure must never complete the
+            // handshake signal or drive the state of a freshly reconnected socket.
+            if (stale()) return
             DiagLog.i("WS", "socket CLOSED code=$code reason=$reason")
             if (userInitiatedClose.get()) {
                 openSignal.getAndSet(null)?.complete(false)
@@ -323,6 +341,7 @@ abstract class BaseWsTransport(
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            if (stale()) return
             DiagLog.e("WS", "socket FAILURE (${this@BaseWsTransport.javaClass.simpleName})", t)
             openSignal.getAndSet(null)?.complete(false)
             if (userInitiatedClose.get()) {

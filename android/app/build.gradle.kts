@@ -15,8 +15,8 @@ android {
         applicationId = "com.securetalk.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "0.16.0"
+        versionCode = 20
+        versionName = "0.2.0"
     }
 
     signingConfigs {
@@ -45,12 +45,24 @@ android {
     buildFeatures {
         compose = true
     }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions {
         jvmTarget = "17"
+    }
+}
+
+// Robolectric Compose UI tests rely on ui-test-manifest, which is only merged
+// into the debug variant. Run the app unit-test suite on debug only so
+// `./gradlew test` does not try to launch release tests without that activity.
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variantBuilder ->
+        variantBuilder.enableUnitTest = false
     }
 }
 
@@ -95,4 +107,10 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
 
     debugImplementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.test.manifest)
+
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.junit)
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.robolectric)
 }

@@ -39,6 +39,7 @@ class LocalTransport(
             // device on the old host. Cancel the stale socket synchronously so the
             // next connect() really dials (newHost, newPort).
             approvedChannelId = null
+            invalidateSocketCallbacks()
             webSocket?.cancel()
             webSocket = null
             _state.value = com.securetalk.core.common.model.TransportState.DISCONNECTED
