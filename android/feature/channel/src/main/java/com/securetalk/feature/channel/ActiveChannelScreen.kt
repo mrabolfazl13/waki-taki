@@ -86,6 +86,7 @@ fun ActiveChannelScreen(
     val routeOptions by viewModel.routeOptions.collectAsState()
     val error by viewModel.lastError.collectAsState()
     val channelEnabled by viewModel.channelEnabled.collectAsState()
+    val pendingLocalJoins by viewModel.pendingLocalJoins.collectAsState()
     val t = stTokens()
     val diagContext = androidx.compose.ui.platform.LocalContext.current
     var menuOpen by remember { mutableStateOf(false) }
@@ -276,6 +277,29 @@ fun ActiveChannelScreen(
         }
 
         Spacer(Modifier.weight(1f))
+
+        // Host-only: approve incoming guests without leaving the channel.
+        if (pendingLocalJoins.isNotEmpty()) {
+            StCard(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                accent = t.amber,
+            ) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("درخواست ورود به گروه", style = MaterialTheme.typography.labelLarge, color = t.amber)
+                    if (pendingLocalJoins.size > 1) {
+                        androidx.compose.material3.TextButton(onClick = { pendingLocalJoins.forEach { viewModel.approveLocalJoin(it.requestId) } }) {
+                            Text("تأیید همه")
+                        }
+                    }
+                }
+                pendingLocalJoins.take(2).forEach { req ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(req.displayName, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
+                        StButton("تأیید ورود", { viewModel.approveLocalJoin(req.requestId) }, compact = true)
+                    }
+                }
+            }
+        }
 
         // ---- PTT: requires mic permission; mic-type foreground service starts only
         // AFTER the permission is granted (Android 14 foreground-service rules).

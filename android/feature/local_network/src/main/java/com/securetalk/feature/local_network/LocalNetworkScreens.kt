@@ -132,6 +132,21 @@ class LocalNetworkViewModel @Inject constructor(
     private val _joinStatus = MutableStateFlow<LocalJoinStatus>(LocalJoinStatus.Idle)
     val joinStatus: StateFlow<LocalJoinStatus> = _joinStatus.asStateFlow()
 
+    /** Exact channel id+name once the local host confirms `joined` — the hub opens THIS channel. */
+    private val _lastJoined = MutableStateFlow<Pair<String, String>?>(null)
+    val lastJoined: StateFlow<Pair<String, String>?> = _lastJoined.asStateFlow()
+
+    /** Human label for the group/channel we are trying to join, for the waiting card. */
+    private val _joiningLabel = MutableStateFlow<String?>(null)
+    val joiningLabel: StateFlow<String?> = _joiningLabel.asStateFlow()
+
+    /** Channel the quick-host flow selected on this device. */
+    private val _quickHostChannelId = MutableStateFlow<String?>(null)
+    val quickHostChannelId: StateFlow<String?> = _quickHostChannelId.asStateFlow()
+
+    private val _startingGroup = MutableStateFlow(false)
+    val startingGroup: StateFlow<Boolean> = _startingGroup.asStateFlow()
+
     init {
         localChannels.channels.onEach { list ->
             val local = list.filter { it.isLocal }
@@ -149,6 +164,7 @@ class LocalNetworkViewModel @Inject constructor(
                 is WsEvent.Joined -> {
                     _joinStatus.value = LocalJoinStatus.Joined
                     _joined.value = true
+                    _lastJoined.value = event.channelId.value to (_joiningLabel.value?.substringBefore(" ·") ?: "گروه آفلاین")
                     // Fetch the approved member list so sender keys have a target list.
                     _selectedHost.value?.let { host ->
                         cacheHostPeers(host, event.channelId.value)
@@ -194,11 +210,11 @@ class LocalNetworkViewModel @Inject constructor(
             localHostServer.joinAsHost(channelId)
             _hostVoiceChannel.value = channelId
             transport.setJoinIdentity(localChannels.displayName(), channelName)
+            transport.setActiveChannel(ChannelId(channelId))
             connectionMonitor.confirmSwitchToLocal(loopback).onFailure {
                 _error.value = it.message ?: "اتصال به میزبان خودتان ناموفق بود"
                 return@launch
             }
-            transport.setActiveChannel(ChannelId(channelId))
             refreshRoster(channelId)
             publishPeers(channelId)
             onJoined()
@@ -363,6 +379,9 @@ class LocalNetworkViewModel @Inject constructor(
     fun requestJoin(host: LocalHostInfo, channelId: String, channelName: String, displayName: String) {
         viewModelScope.launch {
             _error.value = null
+            _joined.value = null
+            _lastJoined.value = null
+            _joiningLabel.value = "$channelName · ${host.hostName}"
             _joinStatus.value = LocalJoinStatus.Connecting
             transport.setJoinIdentity(displayName, channelName)
             val endpoint = host.address to host.port
@@ -377,13 +396,13 @@ class LocalNetworkViewModel @Inject constructor(
             )
             localChannels.joinChannel(payload)
                 .onFailure { _error.value = it.message ?: "ذخیره کانال محلی ناموفق بود" }
+            transport.setActiveChannel(ChannelId(channelId))
             connectionMonitor.confirmSwitchToLocal(host)
                 .onFailure {
                     _joinStatus.value = LocalJoinStatus.Idle
                     _error.value = it.message ?: "اتصال به میزبان ناموفق بود"
                     return@launch
                 }
-            transport.setActiveChannel(ChannelId(channelId))
         }
     }
 
@@ -416,6 +435,106 @@ class LocalNetworkViewModel @Inject constructor(
             channelName = parsed.channelName ?: "کانال محلی",
             displayName = localChannels.displayName(),
         )
+    }
+
+    fun consumeLastJoined() {
+        _lastJoined.value = null
+    }
+
+    fun resetJoinFlow() {
+        _joinStatus.value = LocalJoinStatus.Idle
+        _joined.value = null
+        _lastJoined.value = null
+        _joiningLabel.value = null
+        _error.value = null
+    }
+
+    /**
+     * One-tap host flow: start foreground service, ensure a local channel exists,
+     * and render its invite QR automatically — zero intermediate steps.
+     */
+    fun startQuickGroup(onStartService: () -> Unit) {
+        if (_startingGroup.value) return
+        _startingGroup.value = true
+        _error.value = null
+        viewModelScope.launch {
+            onStartService()
+            startHost()
+            var waited = 0L
+            while (!localHostServer.isRunning && waited < 6_000L) {
+                kotlinx.coroutines.delay(150)
+                waited += 150
+            }
+            if (!localHostServer.isRunning) {
+                _error.value = "سرویس محلی روشن نشد؛ دوباره امتحان کنید"
+                _startingGroup.value = false
+                return@launch
+            }
+            val target = _channels.value.firstOrNull { it.isLocal }
+                ?: localChannels.createChannel("گروه بی‌سیم").getOrNull()
+            _startingGroup.value = false
+            if (target == null) {
+                _error.value = "ساخت کانال آفلاین ناموفق بود"
+                return@launch
+            }
+            _quickHostChannelId.value = target.id.value
+            localHostServer.setChannels(_channels.value.filter { it.isLocal }.map {
+                LocalHostServer.ChannelListing(it.id.value, it.name)
+            }.ifEmpty { listOf(LocalHostServer.ChannelListing(target.id.value, target.name)) })
+            renderInviteQr(target.id.value, target.name)
+            refreshRoster(target.id.value)
+        }
+    }
+
+    fun renderInviteQr(channelId: String, channelName: String) {
+        _quickHostChannelId.value = channelId
+        val ep = localHostServer.localEndpoint()
+        val code = channelId.take(8).uppercase()
+        _inviteQr.value = QrPayload.encode(
+            code = code,
+            channelId = channelId,
+            channelName = channelName,
+            host = ep?.address,
+            port = ep?.port ?: localHostServer.boundPort.takeIf { it > 0 } ?: LocalHostServer.NSD_FALLBACK_PORT,
+            hostName = ep?.hostName ?: "WakiTaki",
+        )
+        _inviteCode.value = code
+    }
+
+    private suspend fun fetchHostChannelsOnce(host: LocalHostInfo): List<LocalHostServer.ChannelListing> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val body = URL("http://${host.address}:${host.port}/channels")
+                    .openConnection()
+                    .apply { connectTimeout = 3_000; readTimeout = 3_000 }
+                    .getInputStream().bufferedReader().use { it.readText() }
+                JSONArray(body).let { array ->
+                    (0 until array.length()).map { index ->
+                        val item = array.getJSONObject(index)
+                        LocalHostServer.ChannelListing(item.optString("id"), item.optString("name"))
+                    }
+                }
+            }.getOrDefault(emptyList())
+        }
+
+    /** One-tap join to a discovered host: picks its channel and requests approval immediately. */
+    fun joinHostFirstChannel(host: LocalHostInfo) {
+        _selectedHost.value = host
+        _error.value = null
+        viewModelScope.launch {
+            val list = fetchHostChannelsOnce(host).ifEmpty {
+                // One short retry: host may still be publishing its channel list.
+                kotlinx.coroutines.delay(800)
+                fetchHostChannelsOnce(host)
+            }
+            _hostChannels.value = list
+            val chosen = list.firstOrNull()
+            if (chosen == null) {
+                _error.value = "میزبان هنوز کانالی نساخته است؛ چند ثانیه بعد دوباره بزنید."
+                return@launch
+            }
+            requestJoin(host, chosen.id, chosen.name, localChannels.displayName())
+        }
     }
 
     fun clearError() {

@@ -30,7 +30,7 @@ import com.securetalk.feature.channels.JoinChannelScreen
 import com.securetalk.feature.devices.DevicesScreen
 import com.securetalk.feature.diagnostics.DiagnosticsScreen
 import com.securetalk.feature.home.HomeScreen
-import com.securetalk.feature.local_network.HostSetupScreen
+import com.securetalk.feature.local_network.OfflineHubScreen
 import com.securetalk.feature.local_network.HotspotGuideScreen
 import com.securetalk.feature.local_network.LocalHostService
 import com.securetalk.feature.local_network.LocalJoinScreen
@@ -206,9 +206,6 @@ fun SecureTalkApp(
                 onJoinChannel = { navController.navigate(Routes.JOIN_CHANNEL) },
                 onGoLocalNetwork = { navController.navigate(Routes.HOST_SETUP) },
                 onGoSettings = { navController.navigate(Routes.SETTINGS) },
-                onGoDiagnostics = { navController.navigate(Routes.DIAGNOSTICS) },
-                onGoSecurity = { navController.navigate(Routes.SECURITY) },
-                onGoDevices = { navController.navigate(Routes.DEVICES) },
             )
         }
 
@@ -250,6 +247,7 @@ fun SecureTalkApp(
                 channelName = name,
                 onLeave = {
                     PttSessionService.stop(context)
+                    appStart.resetToOnlineRouting()
                     navController.navigate(Routes.HOME) { popUpTo(Routes.HOME) }
                 },
                 onOpenSettings = { id ->
@@ -281,20 +279,17 @@ fun SecureTalkApp(
 
         // ---- local network (3) ------------------------------------------------------------------
         composable(Routes.HOST_SETUP) {
-            // Same gate as mode selection: the offline link also relies on an
-            // authenticated device (one login, then it works with no network).
             if (!authenticated) {
                 androidx.compose.runtime.LaunchedEffect(Unit) {
                     navController.navigate(Routes.LOGIN) { popUpTo(0) }
                 }
             } else {
-                HostSetupScreen(
+                OfflineHubScreen(
+                    initialPayload = "",
+                    onBack = { navController.popBackStack() },
                     onStartService = { LocalHostService.start(context) },
                     onStopService = { LocalHostService.stop(context) },
-                    onGoHotspot = { navController.navigate(Routes.HOTSPOT_GUIDE) },
-                    onGoJoin = { navController.navigate(Routes.localJoin()) },
                     onEnterChannel = { id, name ->
-                        // PTT lives in the channel screen; the host needs it too.
                         navController.navigate(
                             Routes.ACTIVE_CHANNEL
                                 .replace("{channelId}", id)
@@ -311,10 +306,25 @@ fun SecureTalkApp(
             Routes.LOCAL_JOIN,
             arguments = listOf(navArgument("payload") { defaultValue = "" }),
         ) { entry ->
-            LocalJoinScreen(
-                initialPayload = entry.arguments?.getString("payload").orEmpty(),
-                onJoined = { navController.navigate(Routes.HOME) },
-            )
+            if (!authenticated) {
+                androidx.compose.runtime.LaunchedEffect(Unit) {
+                    navController.navigate(Routes.LOGIN) { popUpTo(0) }
+                }
+            } else {
+                OfflineHubScreen(
+                    initialPayload = entry.arguments?.getString("payload").orEmpty(),
+                    onBack = { navController.popBackStack() },
+                    onStartService = { LocalHostService.start(context) },
+                    onStopService = { LocalHostService.stop(context) },
+                    onEnterChannel = { id, name ->
+                        navController.navigate(
+                            Routes.ACTIVE_CHANNEL
+                                .replace("{channelId}", id)
+                                .replace("{name}", android.net.Uri.encode(name)),
+                        )
+                    },
+                )
+            }
         }
 
         // ---- security (2) -------------------------------------------------------------------------

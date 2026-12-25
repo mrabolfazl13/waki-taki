@@ -621,3 +621,21 @@ the Xiaomi decoder produced 0 PCM samples (`packetsDecoded=0`) and rebuilt every
   floor request subscribes before sending (`CoroutineStart.UNDISPATCHED`).
 - LocalTransport handshake timeout 4 s (was 12 s) and reconnect backoff cap 3 s
   (was 30 s). Unit tests: 47/47 green; debug + release + Hilt compile green.
+
+### T-6.A15 - Single-screen offline UX & clean Home (v0.1.15)
+
+Offline previously required 4-5 screen steps for both host (start service -> create
+channel -> select -> generate QR -> enter) and guest (scan/search -> select host ->
+fetch & pick channel -> wait approval -> dumped back to online Home). Replaced with
+`OfflineHubScreen` (single screen):
+- Host quick-start (`startQuickGroup`) starts service, creates a default channel if
+  needed, auto-renders the invite QR; inline approvals and one-tap talk on the same page.
+- Discovered hosts auto-listed and joinable in one tap (`joinHostFirstChannel`);
+  `lastJoined` opens the exact local channel directly in `ActiveChannelScreen`.
+- In-channel host approvals (`pendingLocalJoins` banner above PTT in
+  `ActiveChannelScreen` via `LocalHostServer`) so host never leaves a conversation.
+- Home shows a prominent offline hero card, strictly online channels (`!isLocal`),
+  and a direct Settings icon instead of a dropdown menu.
+- Fixed `LocalTransport.updateEndpoint` silently keeping the old socket when already
+  CONNECTED, and set active channel before `confirmSwitchToLocal`. Also `onLeave`
+  resets `ModeHolder.useLocal` via `AppStartViewModel.resetToOnlineRouting()`.

@@ -58,7 +58,7 @@ abstract class BaseWsTransport(
     private val _events = MutableSharedFlow<WsEvent>(replay = 0, extraBufferCapacity = 256)
     override val events: SharedFlow<WsEvent> = _events.asSharedFlow()
 
-    private val _state = MutableStateFlow(TransportState.DISCONNECTED)
+    protected val _state = MutableStateFlow(TransportState.DISCONNECTED)
     override val state: StateFlow<TransportState> = _state.asStateFlow()
 
     protected var webSocket: WebSocket? = null

@@ -13,6 +13,7 @@ import com.securetalk.core.common.domain.ParticipantPresence
 import com.securetalk.core.common.domain.PushToTalkController
 import com.securetalk.core.common.model.AudioRoute
 import com.securetalk.core.common.model.ChannelId
+import com.securetalk.core.network.localhost.LocalHostServer
 import com.securetalk.core.common.model.ChannelInfo
 import com.securetalk.core.common.model.ConnectionState
 import com.securetalk.core.common.model.DeviceId
@@ -38,6 +39,7 @@ class ChannelViewModel @Inject constructor(
     private val connectionMonitor: ConnectionMonitor,
     private val audioEngine: AudioEngine,
     private val groupKeyManager: GroupKeyManager,
+    private val localHostServer: LocalHostServer,
 ) : ViewModel() {
 
     val floorState: StateFlow<FloorState> = ptt.floorState
@@ -56,6 +58,23 @@ class ChannelViewModel @Inject constructor(
 
     private val _activeChannelId = MutableStateFlow<ChannelId?>(null)
     val activeChannelId: StateFlow<ChannelId?> = _activeChannelId.asStateFlow()
+
+    /**
+     * Join requests waiting on THIS phone's local host for the current channel.
+     * Shown as a small banner on the PTT screen so a host talking inside a channel
+     * can approve guests without leaving the conversation and losing the floor.
+     */
+    val pendingLocalJoins: StateFlow<List<LocalHostServer.PendingJoin>> =
+        kotlinx.coroutines.flow.combine(localHostServer.pendingJoins, _activeChannelId) { list, ch ->
+            if (ch == null) emptyList() else list.filter { it.channelId == ch.value }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun approveLocalJoin(requestId: String) {
+        viewModelScope.launch {
+            val ok = localHostServer.approve(requestId).isSuccess
+            DiagLog.i("Host", "in-channel approve request=$requestId ok=$ok")
+        }
+    }
 
     /** Live channel metadata (including the owner's PTT gate) from the Room cache. */
     val activeChannel: StateFlow<ChannelInfo?> = _activeChannelId

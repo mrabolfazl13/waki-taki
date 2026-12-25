@@ -29,6 +29,7 @@ android {
 dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:design"))
+    implementation(project(":core:network"))
     implementation(project(":core:permissions"))
 
 

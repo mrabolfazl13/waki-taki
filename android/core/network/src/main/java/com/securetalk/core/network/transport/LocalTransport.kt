@@ -30,8 +30,19 @@ class LocalTransport(
     private var channelName: String = ""
 
     fun updateEndpoint(newHost: String, newPort: Int) {
+        val changed = host != newHost || port != newPort
         host = newHost
         port = newPort
+        if (changed) {
+            // A socket already CONNECTED to an older host makes BaseWsTransport.connect()
+            // return success without opening the new endpoint — silently keeping the
+            // device on the old host. Cancel the stale socket synchronously so the
+            // next connect() really dials (newHost, newPort).
+            approvedChannelId = null
+            webSocket?.cancel()
+            webSocket = null
+            _state.value = com.securetalk.core.common.model.TransportState.DISCONNECTED
+        }
     }
 
     // A LAN peer answers in milliseconds. Waiting 12 s + 30 s backoff per failed
