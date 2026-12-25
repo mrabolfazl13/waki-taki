@@ -58,9 +58,12 @@ async def test_atomic_replay_only_one_of_concurrent_duplicate_frames_passes():
     replay_msgs = [t for t in sender_ws.texts if "replay_detected" in t]
     assert len(replay_msgs) == 9
 
-    # Distinct sequence numbers must never be rejected as duplicates.
+    # Distinct sequence numbers must never be rejected as duplicates. Pace the
+    # frames like real 50 fps media (20 ms) so the receiver's bounded 16-slot
+    # outbox can drain; a tight loop legitimately DROP_OLDEST's on a slow CI VM.
     for seq in range(1, 31):
         await hub.handle_media(sender, MEDIA_HEADER.pack(1, bytes.fromhex(odev), seq) + b"f")
+        await asyncio.sleep(0.02)
     await asyncio.sleep(0.1)
     assert len(recv_ws.frames) == 31
     await redis.aclose()
