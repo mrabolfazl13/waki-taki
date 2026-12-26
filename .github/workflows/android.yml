@@ -3,6 +3,10 @@ name: android
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -56,3 +60,24 @@ jobs:
           name: app-release-aab
           path: android/app/build/outputs/bundle/release/*.aab
           retention-days: 7
+      # Tag-driven release: a pushed tag like v0.17.0 is built by this workflow
+      # and the CI-built APK/AAB are uploaded straight to the GitHub Release.
+      - name: Publish GitHub Release assets (tag only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        working-directory: .
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "WakiTaki $VERSION" --generate-notes
+          fi
+          cp android/app/build/outputs/apk/debug/app-debug.apk "wakitaki-${VERSION}.apk"
+          cp android/app/build/outputs/bundle/release/app-release.aab "wakitaki-${VERSION}.aab"
+          gh release upload "$TAG" \
+            "wakitaki-${VERSION}.apk" \
+            "wakitaki-${VERSION}.aab" \
+            --clobber
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size)"'
