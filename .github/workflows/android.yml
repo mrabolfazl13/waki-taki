@@ -14,6 +14,8 @@ jobs:
     defaults:
       run:
         working-directory: android
+    env:
+      KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -24,6 +26,12 @@ jobs:
         uses: gradle/actions/wrapper-validation@v4
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+      # Decode the SAME release keystore used for all previous releases
+      # (secrets/wakitaki-release.jks, SHA-256 e0d426f0...). A debug-signed APK
+      # has a different signature and cannot be installed over an existing app.
+      - name: Decode release keystore
+        if: env.KEYSTORE_B64 != ''
+        run: echo "$KEYSTORE_B64" | base64 -d > keystore.jks
       # Explicit test task: a failing unit test fails this workflow.
       # `test` covers every module (core/common, core/security, core/audio,
       # core/network, ...) — `:app:testDebugUnitTest` alone would skip them.
@@ -46,13 +54,31 @@ jobs:
           done
       - name: Assemble debug APK
         run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
-      - name: Build release AAB
-        run: ./gradlew :app:bundleRelease --no-daemon --stacktrace
+      - name: Build signed release APK and AAB
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ github.workspace }}/android/keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-daemon --stacktrace
+      - name: Verify release APK uses the WakiTaki release key
+        if: env.KEYSTORE_B64 != ''
+        working-directory: .
+        run: |
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/release/app-release.apk | tee /tmp/apk-certs.txt
+          grep -q "e0d426f0b6dfa3e53b278d705c6429c3ff0f1a3bb2e8b4a578a7aa74e7e2de75" /tmp/apk-certs.txt
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
+          retention-days: 7
+      - name: Upload signed release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
           retention-days: 7
       - name: Upload AAB artifact
         uses: actions/upload-artifact@v4
@@ -74,7 +100,7 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "WakiTaki $VERSION" --generate-notes
           fi
-          cp android/app/build/outputs/apk/debug/app-debug.apk "wakitaki-${VERSION}.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "wakitaki-${VERSION}.apk"
           cp android/app/build/outputs/bundle/release/app-release.aab "wakitaki-${VERSION}.aab"
           gh release upload "$TAG" \
             "wakitaki-${VERSION}.apk" \
