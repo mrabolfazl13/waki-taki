@@ -197,7 +197,14 @@ class LocalHostServer(
         hostChannels.clear()
         deviceNames.clear()
         revokedMembers.clear()
-        channelEpochs.clear()
+        // channelEpochs is deliberately NOT cleared: epochs must stay monotonic
+        // for the lifetime of this process. Clients keep their localEpoch forever
+        // (it only ever moves forward), so resetting the relay to 1 on stop()
+        // left the relay at epoch 1 while every client that had seen an epoch
+        // bump stayed at epoch N — media dropped as `epoch_mismatch` and sender
+        // keys rejected as "Stale sender-key epoch": one-way silence after a
+        // host stop/start. A brand-new host process starts from a fresh map, and
+        // clients adopt that authoritative epoch on `joined`.
         floor.reset()
         _pendingJoins.value = emptyList()
         _running.value = false

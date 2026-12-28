@@ -488,7 +488,11 @@ fun ChannelSettingsScreen(
     val channelEnabled by viewModel.channelEnabled.collectAsState()
     val t = stTokens()
 
-    LaunchedEffect(channelId) { viewModel.openChannel(channelId) }
+    // Metadata-only binding: this screen has its own ChannelViewModel instance,
+    // and opening/leaving the real session from here (the old openChannel call)
+    // meant that popping it sent `leave`, stopped playback and detached the
+    // active channel of the live conversation.
+    LaunchedEffect(channelId) { viewModel.bindChannel(channelId) }
 
     // onBack was null: the user could not return from this screen at all and had
     // to kill the app. It now wires to the navigation stack.

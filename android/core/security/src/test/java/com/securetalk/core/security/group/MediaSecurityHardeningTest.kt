@@ -152,6 +152,44 @@ class MediaSecurityHardeningTest {
     }
 
     @Test
+    fun `lower authoritative epoch resets keys so audio works again after host restart`() = runBlocking {
+        // Regression for one-way silence: the host process restarted, its relay
+        // epoch fell back to 1 while clients still remembered epoch 3. The old
+        // syncEpoch ignored any lower value, so this client kept encrypting at
+        // epoch 3 (dropped by the relay as epoch_mismatch) and rejected the
+        // peer's epoch-1 sender-key envelopes as "Stale sender-key epoch".
+        val bundles = HashMap<String, PreKeyBundleData>()
+        val alice = device(aliceId, bundles, listOf(bobId))
+        val bob = device(bobId, bundles, listOf(aliceId))
+
+        // Both devices are at epoch 3 and audio flows.
+        assertTrue(alice.keys.syncEpoch(channel, 3).isSuccess)
+        assertTrue(bob.keys.syncEpoch(channel, 3).isSuccess)
+        assertTrue(alice.keys.ensureSenderKey(channel, listOf(bobId)).isSuccess)
+        assertTrue(bob.keys.handleEnvelopeReceived(alice.transport.sent.last()).isSuccess)
+        val frame = byteArrayOf(4, 3, 2, 1)
+        val epoch3Packet = alice.keys.encryptMedia(channel, frame).getOrThrow()
+        assertEquals(3, epoch3Packet.epoch)
+        assertArrayEquals(frame, bob.keys.decryptMedia(channel, epoch3Packet).getOrThrow())
+
+        // Host restarted: the authoritative `joined` epoch is 1 again on both sides.
+        assertTrue(alice.keys.syncEpoch(channel, 1).isSuccess)
+        assertTrue(bob.keys.syncEpoch(channel, 1).isSuccess)
+        assertEquals(1L, alice.keys.currentEpoch(channel))
+        assertEquals(1L, bob.keys.currentEpoch(channel))
+        assertTrue("epoch-3 media must not decrypt after reset", bob.keys.decryptMedia(channel, epoch3Packet).isFailure)
+
+        // Fresh epoch-1 key exchange restores two-way audio.
+        assertTrue(alice.keys.ensureSenderKey(channel, listOf(bobId)).isSuccess)
+        val epoch1Envelope = alice.transport.sent.last()
+        assertEquals(1L, epoch1Envelope.epoch)
+        assertTrue(bob.keys.handleEnvelopeReceived(epoch1Envelope).isSuccess)
+        val fresh = alice.keys.encryptMedia(channel, frame).getOrThrow()
+        assertEquals(1, fresh.epoch)
+        assertArrayEquals(frame, bob.keys.decryptMedia(channel, fresh).getOrThrow())
+    }
+
+    @Test
     fun `forged envelope with mismatched epoch is rejected`() = runBlocking {
         val bundles = HashMap<String, PreKeyBundleData>()
         val alice = device(aliceId, bundles, listOf(bobId))

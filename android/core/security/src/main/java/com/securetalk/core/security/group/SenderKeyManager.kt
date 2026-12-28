@@ -121,7 +121,22 @@ class SenderKeyManager(
                         }
                     }
                 }
-                // A lower epoch is ignored: epochs only ever move forward.
+                else -> {
+                    // Authoritative sync (`joined` from the host/server) moved the
+                    // epoch DOWN: the host restarted in a fresh process, so the
+                    // relay is back at epoch 1 while this client still remembers
+                    // epoch N. Ignoring the lower value left the client ahead of
+                    // the relay forever — its media was dropped as epoch_mismatch
+                    // and its sender-key envelopes rejected as "Stale sender-key
+                    // epoch" (one-way silence after a host restart). Adopt the
+                    // authoritative value and wipe every key bound to the old one.
+                    resetEpochLocked(channelId, epoch)
+                    DiagLog.w(
+                        TAG,
+                        "epoch RESET to authoritative channel=${channelId.value} $current -> $epoch " +
+                            "(host restarted; keys wiped)",
+                    )
+                }
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -358,6 +373,21 @@ class SenderKeyManager(
         val current = localEpoch[key] ?: DEFAULT_EPOCH
         if (newEpoch <= current) return
         localEpoch[key] = newEpoch
+        wipeChannelKeysLocked(key)
+    }
+
+    /**
+     * Authoritative epoch adoption that may move DOWN (host restarted). Every
+     * seed/replay window bound to the previous epoch is wiped so a stale key can
+     * never be used at the new epoch.
+     */
+    private fun resetEpochLocked(channelId: ChannelId, epoch: Long) {
+        val key = channelId.value
+        localEpoch[key] = epoch
+        wipeChannelKeysLocked(key)
+    }
+
+    private fun wipeChannelKeysLocked(key: String) {
         ownKeys.remove(key)?.let { wipeKey(it.second) }
         peerKeys.remove(key)?.let { peers -> peers.values.forEach { wipeKey(it.seed) } }
         replayWindows.keys.removeIf { it.startsWith("$key|") }

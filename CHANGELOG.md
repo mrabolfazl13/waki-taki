@@ -1,6 +1,32 @@
 # WakiTaki — CHANGELOG
 
-**نسخهٔ فعلی: `0.17.0` (2026-12-26)**
+**نسخهٔ فعلی: `0.17.1` (2026-12-26)**
+
+## [0.17.1] — 2026-12-26
+
+**رفع قطع صدای یک‌طرفه در تماس گروهی/آفلاین — `versionCode 25`**
+
+### علت ریشه‌ای (سه رگرسیون هم‌زمان)
+- **۱) Epoch رله پس از توقف میزبان به ۱ برمی‌گشت (از 0.17.0):** `LocalHostServer.stop()` نقشهٔ `channelEpochs` را پاک می‌کرد، در حالی که کلاینت‌ها `localEpoch` را تا ابد نگه می‌دارند. بعد از هر stop/start میزبان، رله روی Epoch ۱ بود و کلاینت روی Epoch ۲+؛ `handleBinary` فریم‌ها را با `epoch_mismatch` دور می‌ریخت و `handleEnvelopeReceived` پاکت‌های کلید فرستنده را با «Stale sender-key epoch» رد می‌کرد ⇒ یک طرف کاملاً بی‌صدا.
+- **۲) `SenderKeyManager.syncEpoch` مقدار کمتر را نادیده می‌گرفت (از 0.5.0):** حتی وقتی میزبان/سرور Epoch معتبر پایین‌تر (مثلاً ۱ پس از ری‌استارت) را در `joined` می‌فرستاد، `when` فقط حالت `>` و `==` را داشت و `else` کاری نمی‌کرد؛ کلاینت برای همیشه جلوتر از رله می‌ماند.
+- **۳) بستن صفحهٔ تنظیمات کانال، نشست صدای فعال را می‌بست (از 0.16.0):** `ChannelSettingsScreen` همان `ChannelViewModel` را می‌ساخت و `openChannel` صدا می‌زد؛ با بسته‌شدن صفحه، `onCleared()` روی سینگلتون‌های مشترک `stopPlayback()`، `send(Leave)`، `setActiveChannel(null)` و `ptt.release()` اجرا می‌کرد ⇒ دستگاه از گروه خارج و کر/لال می‌شد.
+- **۴) قطع پخش با خالی‌شدن گذرای فهرست حضور:** `SessionController` با `presence.activeChannelMembers` خالی، پخش را متوقف می‌کرد و `setActiveChannelForPlayback` وقتی کانال همان قبلی بود دوباره `startPlayback` را صدا نمی‌زد ⇒ سکوت دائمی گیرنده پس از یک نوسان roster.
+
+### اصلاحات
+- `LocalHostServer.stop()` دیگر `channelEpochs` را پاک نمی‌کند؛ Epoch در طول عمر پروسهٔ میزبان یکنوا می‌ماند (پروسهٔ تازه از نقشهٔ خالی شروع می‌کند و کلاینت‌ها Epoch معتبر را از `joined` می‌پذیرند).
+- `SenderKeyManager.syncEpoch` حالت `epoch < current` را به `resetEpochLocked` متصل کرد: Epoch معتبر را می‌پذیرد و همهٔ بذرهای خودی/همتا و پنجره‌های تکرار را با `wipeChannelKeysLocked` صفر می‌کند (`advanceEpochLocked` نیز به همان تابع مشترک منتقل شد).
+- `ChannelViewModel`: پرچم `ownsSession` و متد فقط‌خواندنی `bindChannel(channelId)` برای صفحهٔ تنظیمات؛ `onCleared()` فقط وقتی نشست را آزاد می‌کند که همین ViewModel آن را باز کرده باشد (و `leave()`/`handleForcedExit()` پرچم را صفر می‌کنند).
+- `ActiveChannelScreen`: `ChannelSettingsScreen` به‌جای `openChannel` از `bindChannel` استفاده می‌کند.
+- `SessionController`: `setActiveChannelForPlayback` برای کانال غیرnull همیشه پخش را (دوباره) راه می‌اندازد و فقط با تغییر کانال یا `null` شدن آن متوقف می‌کند؛ فهرست خالی حضور دیگر پخش را قطع نمی‌کند و `CHANNEL_CLOSED` صریحاً پخش را می‌بندد.
+- `AndroidAudioEngine`: حلقه‌های مسدودکنندهٔ `captureLoop` (`AudioRecord.read`) و `playbackLoop` (`AudioTrack.write`) روی `Dispatchers.IO` اجرا می‌شوند تا با کارهای رمزنگاری/UI روی `Dispatchers.Default` رقابت نکنند.
+- `LocalChannelManager.joinChannel`: پیوستن مجدد به کانال موجود، ردیف عضو خودی را دوباره در Room ثبت می‌کند (قبلاً پس از `leave` حذف شده بود و فهرست توزیع کلید خالی می‌ماند).
+
+### تست‌ها و نسخه
+- `MediaSecurityHardeningTest`: تست جدید «lower authoritative epoch resets keys so audio works again after host restart» (سناریوی Epoch 3 → ری‌استارت میزبان → Epoch 1، رد فریم قدیمی و برقراری دوبارهٔ صدا).
+- `LocalHostServerRelayTest`: تست جدید «epoch stays monotonic across host stop and restart».
+- اندروید: `testDebugUnitTest` همهٔ ماژول‌ها + `:app:assembleDebug` ⇒ **BUILD SUCCESSFUL**؛ `:core:security:testDebugUnitTest` (۱۴ تست) و `:core:network:testDebugUnitTest` (شامل تست‌های جدید) سبز.
+- بک‌اند: `pytest -q` ⇒ **76 passed, 1 skipped**.
+- نسخه: `0.17.1` / `versionCode 25` (همگام در Android، بک‌اند و `web/package.json`).
 
 ## [0.17.0] — 2026-12-26
 

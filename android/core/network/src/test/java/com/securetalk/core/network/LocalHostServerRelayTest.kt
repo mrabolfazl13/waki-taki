@@ -136,6 +136,45 @@ class LocalHostServerRelayTest {
     }
 
     @Test
+    fun `epoch stays monotonic across host stop and restart`() {
+        // Regression for one-way audio: LocalHostServer.stop() used to clear
+        // channelEpochs, so a host stop/start silently dropped the relay back to
+        // epoch 1 while every client kept its localEpoch at 2+ — every frame was
+        // then dropped as epoch_mismatch and sender-key envelopes rejected.
+        val first = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
+        connect(GUEST_B).also { it.joinAndWait(CHANNEL) }
+        val leaver = connect(GUEST_C).also { it.joinAndWait(CHANNEL) }
+
+        leaver.send(WsProtocol.encode(WsCommand.Leave(ChannelId(CHANNEL))))
+        assertNotNull("leave must bump epoch to 2", first.awaitText(4_000) { it.contains("\"epoch_rotated\"") })
+
+        // Host stops (engine shut down, in-memory session maps cleared) and restarts.
+        clients.forEach { runCatching { it.close() } }
+        clients.clear()
+        server.stop()
+        server.setChannels(listOf(LocalHostServer.ChannelListing(CHANNEL, "کانال آزمایشی")))
+        port = freePort()
+        val restarted = server.start(port)
+        assertTrue("server failed to restart: ${restarted.exceptionOrNull()}", restarted.isSuccess)
+
+        val rejoined = connect(GUEST_C)
+        rejoined.send(
+            WsProtocol.encode(
+                WsCommand.Join(channelId = ChannelId(CHANNEL), deviceId = DeviceId(GUEST_C), displayName = GUEST_C),
+            ),
+        )
+        val joinedText = rejoined.awaitText(4_000) { it.contains("\"joined\"") }
+        assertNotNull("rejoined client never received joined", joinedText)
+        val joined = WsProtocol.decode(joinedText!!)
+        assertTrue("decoded to $joined instead of Joined", joined is WsEvent.Joined)
+        assertEquals(
+            "relay epoch fell back after host restart; clients at epoch 2+ would be dropped",
+            2L,
+            (joined as WsEvent.Joined).epoch,
+        )
+    }
+
+    @Test
     fun `media is relayed only from the floor holder`() {
         val speaker = connect(GUEST_A).also { it.joinAndWait(CHANNEL) }
         val listener = connect(GUEST_B).also { it.joinAndWait(CHANNEL) }

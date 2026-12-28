@@ -67,6 +67,17 @@ class ChannelViewModel @Inject constructor(
     private val _activeChannelId = MutableStateFlow<ChannelId?>(null)
     val activeChannelId: StateFlow<ChannelId?> = _activeChannelId.asStateFlow()
 
+    /**
+     * True only for the ViewModel that actually owns the live channel session
+     * (the one created by ActiveChannelScreen). Secondary screens that merely
+     * display channel metadata (ChannelSettingsScreen) get their OWN ViewModel
+     * instance; when that instance is cleared it must NOT touch the shared
+     * AudioEngine/transport — doing so stopped playback, sent `leave` and
+     * detached the active channel of the real session, leaving one device deaf
+     * and mute after visiting «اطلاعات کانال».
+     */
+    private var ownsSession = false
+
     /** Real LocalHostServer state: the in-chat QR button appears only while hosting. */
     val hostRunning: StateFlow<Boolean> = localHostServer.running
 
@@ -99,6 +110,7 @@ class ChannelViewModel @Inject constructor(
     private suspend fun handleForcedExit(message: String) {
         val id = _activeChannelId.value ?: return
         DiagLog.i("Channel", "forced exit channel=${id.value}: $message")
+        ownsSession = false
         runCatching { ptt.release() }
         runCatching { audioEngine.cancelPrewarm() }
         runCatching { audioEngine.stopCapture() }
@@ -165,9 +177,20 @@ class ChannelViewModel @Inject constructor(
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
+    /**
+     * Metadata-only binding for screens that just READ the channel (settings,
+     * invite, members). Does not touch the transport, presence or PTT controller,
+     * so the live session keeps running untouched while those screens are open
+     * or after they are popped.
+     */
+    fun bindChannel(channelId: String) {
+        _activeChannelId.value = ChannelId(channelId)
+    }
+
     fun openChannel(channelId: String) {
         val id = ChannelId(channelId)
         DiagLog.i("UI", "openChannel $channelId")
+        ownsSession = true
         _activeChannelId.value = id
         ptt.setActiveChannel(id)
         viewModelScope.launch {
@@ -180,6 +203,7 @@ class ChannelViewModel @Inject constructor(
     fun leave() {
         viewModelScope.launch {
             val id = _activeChannelId.value ?: return@launch
+            ownsSession = false
             runCatching { ptt.release() }
             runCatching { audioEngine.cancelPrewarm() }
             runCatching { audioEngine.stopCapture() }
@@ -282,18 +306,27 @@ class ChannelViewModel @Inject constructor(
     }
 
     override fun onCleared() {
-        // Release audio + floor on the shared application scope (not a bare
-        // orphan scope, and viewModelScope is already cancelled here).
-        appScope.launch {
-            runCatching { ptt.release() }
-            runCatching { audioEngine.cancelPrewarm() }
-            runCatching { audioEngine.stopCapture() }
-            runCatching { audioEngine.stopPlayback() }
-            _activeChannelId.value?.let { id ->
-                runCatching { transport.send(WsCommand.Leave(id)) }
-                runCatching { transport.setActiveChannel(null) }
+        // Only the ViewModel that actually opened the live session may tear it
+        // down. A metadata-only screen (ChannelSettingsScreen) has its own
+        // instance with ownsSession == false: stopping the shared AudioEngine,
+        // sending `leave` and clearing the active channel from there killed the
+        // real conversation (one device went permanently deaf/mute after the
+        // user visited «اطلاعات کانال»).
+        if (ownsSession) {
+            ownsSession = false
+            // Release audio + floor on the shared application scope (not a bare
+            // orphan scope, and viewModelScope is already cancelled here).
+            appScope.launch {
+                runCatching { ptt.release() }
+                runCatching { audioEngine.cancelPrewarm() }
+                runCatching { audioEngine.stopCapture() }
+                runCatching { audioEngine.stopPlayback() }
+                _activeChannelId.value?.let { id ->
+                    runCatching { transport.send(WsCommand.Leave(id)) }
+                    runCatching { transport.setActiveChannel(null) }
+                }
+                runCatching { presence.setActiveChannel(null) }
             }
-            runCatching { presence.setActiveChannel(null) }
         }
         super.onCleared()
     }

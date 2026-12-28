@@ -150,9 +150,15 @@ class SessionController @Inject constructor(
 
         scope.launch {
             // Track the active channel from presence so media decrypt routes into playback.
+            // NOTE: an empty roster is NOT a reason to tear playback down. Presence is
+            // refreshed asynchronously (and a host with only one guest, or a transient
+            // reconnect window, legitimately reports no other members). Stopping the
+            // AudioTrack here made the receiver permanently deaf: `joined` fires once,
+            // so nothing ever started playback again after the roster blipped empty.
+            // Playback is stopped explicitly on leave / revoke / channel-closed.
             presence.activeChannelMembers.collect { members ->
                 if (members.isEmpty() && activeChannel.get() != null) {
-                    setActiveChannelForPlayback(null)
+                    DiagLog.w(TAG, "presence roster empty for active channel — keeping playback alive")
                 }
             }
         }
@@ -161,17 +167,17 @@ class SessionController @Inject constructor(
     fun setActiveChannelForPlayback(channelId: String?) {
         DiagLog.i(TAG, "setActiveChannelForPlayback -> ${channelId ?: "null"}")
         val previous = activeChannel.getAndSet(channelId?.let(::ChannelId))
-        if (previous == null && channelId != null) {
-            scope.launch { audioEngine.startPlayback(ChannelId(channelId)) }
+        if (channelId == null) {
+            if (previous != null) scope.launch { audioEngine.stopPlayback() }
+            return
         }
-        if (previous != null && channelId == null) {
-            scope.launch { audioEngine.stopPlayback() }
-        }
-        if (previous != null && channelId != null && previous.value != channelId) {
-            scope.launch {
-                audioEngine.stopPlayback()
-                audioEngine.startPlayback(ChannelId(channelId))
-            }
+        // Re-joining the SAME channel must also (re)start playback: the roster
+        // can briefly look empty and stop it, and the old code only started
+        // playback when `previous == null` — so a device that had already been
+        // in the channel stayed permanently deaf after such a blip.
+        scope.launch {
+            if (previous != null && previous.value != channelId) audioEngine.stopPlayback()
+            audioEngine.startPlayback(ChannelId(channelId)) // idempotent in the engine
         }
     }
 
@@ -281,6 +287,11 @@ class SessionController @Inject constructor(
             // member therefore cannot decrypt later audio even if they kept the
             // previous sender key.
             event.epoch?.let { groupKeyManager.syncEpoch(event.channelId, it) }
+            if (event.kind == WsEvent.ChannelEventKind.CHANNEL_CLOSED &&
+                event.channelId == activeChannel.get()
+            ) {
+                setActiveChannelForPlayback(null)
+            }
             if (event.channelId == activeChannel.get() &&
                 event.kind != WsEvent.ChannelEventKind.CHANNEL_CLOSED
             ) {

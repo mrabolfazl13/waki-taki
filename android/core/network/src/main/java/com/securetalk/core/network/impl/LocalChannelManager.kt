@@ -62,7 +62,17 @@ class LocalChannelManager(
             ?: return Result.failure(IllegalArgumentException("Invalid local invite payload"))
         val channel = parsed.channelId ?: return Result.failure(IllegalArgumentException("Payload missing channel"))
         val existing = channelDao.get(channel)
-        if (existing != null) return Result.success(existing.toInfo())
+        if (existing != null) {
+            // Re-joining a channel we already know (e.g. after leaving once) must
+            // restore our own member row: leaving deletes it, and without it the
+            // sender-key directory and member list treated this device as absent.
+            memberDao.upsertAll(
+                listOf(
+                    MemberEntity(channel, ownUserId(), ownDeviceId(), ownDisplayName(), MemberRole.MEMBER.name),
+                ),
+            )
+            return Result.success(existing.toInfo())
+        }
         val info = ChannelInfo(
             ChannelId(channel),
             parsed.channelName ?: "Local channel",

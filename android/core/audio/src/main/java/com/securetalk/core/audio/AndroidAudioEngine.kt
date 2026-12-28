@@ -154,7 +154,10 @@ class AndroidAudioEngine(
             ensureCaptureCodec()
 
             capturing.set(true)
-            captureJob = engineScope.launch { captureLoop(rec, warmFrames) }
+            // Blocking AudioRecord.read() loop must never share Dispatchers.Default
+            // with crypto/UI work: the DI ApplicationScope defaults to Default, and
+            // starving it delays both capture and playback (audible one-way drops).
+            captureJob = engineScope.launch(Dispatchers.IO) { captureLoop(rec, warmFrames) }
             Result.success(Unit)
         } catch (e: Exception) {
             DiagLog.e(TAG, "startCapture FAILED", e)
@@ -490,7 +493,8 @@ class AndroidAudioEngine(
             ensurePlaybackCodec()
             decodeFailures.set(0)
 
-            playbackJob = engineScope.launch { playbackLoop(channelId) }
+            // AudioTrack.write(WRITE_BLOCKING) loop: keep it on the IO pool.
+            playbackJob = engineScope.launch(Dispatchers.IO) { playbackLoop(channelId) }
         }
     }
 
